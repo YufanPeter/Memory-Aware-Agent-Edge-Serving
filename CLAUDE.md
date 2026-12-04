@@ -175,7 +175,7 @@ before running experiments, report, and wait for the user's go-ahead before the 
 - `bench/` (E0 runtime probes, microbenchmarks, slot offload bench, `x1_speed_tax.py`,
   `x3_fork_check.py`, `s1_trim_check.py`), `analysis/` (aggregate, composition, kv_timeline,
   phase1_figures, `check_kvm.py`, `obs_levels.py`, `selective_quality.py`, step 3 reports `p3_regime.py`,
-  `p3_tune.py`, `p3_main.py`, per-run topic metrics `run_metrics.py`), `costmodel/`, `tools/mem_aws.sh`.
+  `p3_tune.py`, `p3_main.py`, per-run topic metrics `run_metrics.py`), `costmodel/`.
 - Tests: `uv run pytest` (mock LLM, no model). Mock end-to-end:
   `uv run python -m edgeserve.runner --workload workloads/smoke.json --k 2 --mock --out results/mock`.
 - `data/`, `models/`, `results/`, `.env`, `*.pem` are gitignored and rebuilt per machine.
@@ -193,7 +193,6 @@ every start. Layout:
   run with `LLAMA_SERVER=~/llama.cpp/build/bin/llama-server scripts/start_server.sh`
 - slot offload files: `/dev/shm/slots` (host RAM; shares the 15 GiB with server, runner, BM25)
 - run long jobs (builds, servers, sweeps) inside `tmux` so SSH/VS Code disconnects don't kill them
-- `tools/mem_aws.sh` hard-codes the teammate's Phase 1 instance and AWS profile, not this one.
 
 **Mac (M1 Pro, 16 GB):** development and MockLLM tests. On macOS use `uv run --no-sync` (the
 venv `.pth` file gets a hidden flag).
