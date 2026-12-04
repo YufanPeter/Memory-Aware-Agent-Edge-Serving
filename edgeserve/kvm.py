@@ -238,6 +238,11 @@ class KVManager:
         backlog existed, and idle agents were dropped although the pool had room."""
         return bool(self.waiters) or self.resident() >= self.policy.pressure * self.pool
 
+    def admission_backlog(self) -> bool:
+        """The admission budget is the limit: a task waits because the reservations (projected peaks) of the
+        tasks in flight leave no room for its own, even when the resident KV is well below the pool."""
+        return bool(self.admit_q)
+
     def _set(self, rec: SlotRec, state: str, tokens: int | None = None) -> None:
         if tokens is not None:
             rec.tokens = tokens

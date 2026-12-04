@@ -1,0 +1,41 @@
+# Value-based KV allocation (idea C) on top of selective KV: under memory pressure, an agent that has taken
+# 4 steps without answering gives its answer now (the usual forced finish), so its KV goes to other tasks.
+# Off by default (--step-cap 0): agent v3 is unchanged in every earlier run.
+# Why k = 4 (offline, dev runs at 16k rho 1.75, analysis/value_alloc.py + bench/value_cut_check.py): tasks still
+# searching after 4 steps end correct 24% of the time (all tasks 52%); forcing them to answer at step 5 keeps
+# 10 of their 14 correct answers (net -1.9% of correct answers) and frees 14-18% of private KV x time.
+# Setting: identical to p3_cap16k kv_r1.75 (same code: branch step-cap-under-pressure from tag p3-results,
+# 16k pool, 70% react_long + 30% react_short, dev 200 at t=0, BM25 keep 0.3 use-then-delete, rho 1.75), 2 runs.
+# Comparison: results/p3_cap16k/kv_r1.75 (goodput 33.7 +- 0.5, same code, flag off).
+# Rule fixed in advance: goodput gain is clear when it exceeds 2 x the larger sd; quality holds when the paired
+# per-question dF1 (2 runs pooled) is within +-0.03. Stop rule: these 2 runs only, no other k or rho whatever the
+# result. Report: uv run python -m analysis.stepcap_compare
+# Result (2026-12-04): goodput 33.68 +- 0.79 vs 33.70 +- 0.50, not clear; dF1 +0.007. The cap fired 3 times per
+# run: its trigger watches resident KV (gate waiters or pool >= 85%), true only 12-23% of the time, while the
+# limit is the admission budget (in-flight tasks' projected peaks; tasks waited 41-45 s on average).
+# Added (user's go-ahead, 2026-12-04): the same cap triggered by the admission queue instead (a task waits for
+# admission: reservations fill the budget). At t=0 there is a backlog most of the run, so this tests the offline
+# estimate (cap 4 whenever tasks queue: -1.9% correct answers measured, 14-18% less private KV x time).
+# Same setting, 2 runs, same comparison (results/p3_cap16k/kv_r1.75). Rule fixed in advance: as above (goodput
+# gap > 2 x the larger sd; paired dF1 within +-0.03). Stop rule: last point whatever the result; no other k.
+# Result (2026-12-04): goodput 37.25 +- 2.07 vs 33.70 +- 0.50 (+10.5%), bar 4.15 -> not clear; throughput 71.8 vs
+# 64.2 (72.5 / 71.1 per run); dF1 -0.018 [-0.044, +0.006]; 41 cuts per run.
+# Overnight addition (2026-12-04, before any of these runs): 3 more runs of the queue-triggered cap and 3 fresh runs
+# of selective KV without the cap (flag off, same code), so each side has 5 runs (kv: 2 in p3_cap16k + 3 here).
+# Rule fixed in advance: cap4q (5 runs) vs kv (5 runs): goodput clear when the gap > 2 x the larger sd; quality holds
+# when the paired dF1 (runs pooled per side) is within +-0.03. Throughput, latency and KV metrics are reported, not
+# decided. Drift check: the 3 fresh kv runs vs the 2 old ones. Last capacity runs for the step cap.
+# Report: uv run python -m analysis.stepcap_compare --base results/p3_cap16k/kv_r1.75 results/p3_stepcap16k/kv_r1.75
+#         --cap results/p3_stepcap16k/kv_r1.75_cap4q
+# Result (2026-12-04 overnight): goodput 37.07 +- 1.73 vs 33.55 +- 0.66 (+10.5%), bar 3.45 -> CLEAR (by a small
+# margin); throughput 71.9 vs 63.7 (+12.9%); latency p95 164 vs 190 s; dF1 -0.020 [-0.041, -0.001] (within +-0.03,
+# but the CI excludes 0: a small real quality cost), dEM -0.011; 39-44 cuts per run. Drift: fresh kv 33.45 vs old
+# 33.70, no drift.
+name: p3_stepcap16k
+defaults: {ctx: 16384, parallel: 64, workload: workloads/p3_long_dev200.json, delay_scale: 1.0, k: 8, reps: 2,
+           llama_server: ~/llama.cpp/build/bin/llama-server, sel_scorer: bm25, sel_keep: 0.3, sel_keep_last: 0}
+points:
+  - {name: kv_r1.75_cap4, policy: base_fork, overcommit: 1.75, selective: kv, step_cap: 4}
+  - {name: kv_r1.75_cap4q, policy: base_fork, overcommit: 1.75, selective: kv, step_cap: 4, step_cap_trigger: queue,
+     reps: 5}
+  - {name: kv_r1.75, policy: base_fork, overcommit: 1.75, selective: kv, reps: 3}

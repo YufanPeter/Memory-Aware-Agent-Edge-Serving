@@ -227,8 +227,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             raise SystemExit("--sel-trigger pressure needs a managed policy (the KV manager reports pressure)")
         selective = SelectiveKV(llm, args.selective, args.sel_scorer, args.sel_keep, args.sel_keep_last,
                                 args.sel_trigger)
+    if args.step_cap and kvm is None:
+        raise SystemExit("--step-cap needs a managed policy (the KV manager reports pressure)")
     agent = Agent(llm, corpus, events, seed=args.seed, delay_scale=args.delay_scale, kvm=kvm,
-                  selective=selective)
+                  selective=selective, step_cap=args.step_cap, step_cap_trigger=args.step_cap_trigger)
     queue: asyncio.Queue = asyncio.Queue()
     rows: list[dict[str, Any]] = []
     tasks_f = open(out / "tasks.jsonl", "w", buffering=1, encoding="utf-8", newline="\n")
@@ -297,6 +299,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "selective": None if selective is None else {"mechanism": args.selective, "scorer": args.sel_scorer,
                                                      "keep": args.sel_keep, "keep_last": args.sel_keep_last,
                                                      "trigger": args.sel_trigger},
+        "step_cap": args.step_cap, "step_cap_trigger": args.step_cap_trigger,
         "delay_scale": args.delay_scale, "seed": args.seed, "mock": args.mock,
         "profiles": {n: p.__dict__ for n, p in profiles.items()},
         "server_props": {k: props.get(k) for k in ("build_info", "model_path", "total_slots",
@@ -342,6 +345,10 @@ def main() -> None:
     ap.add_argument("--sel-scorer", choices=["oracle", "bm25", "entity", "recency"], default="oracle")
     ap.add_argument("--sel-keep", type=float, default=0.3, help="share of sentences (recency: observations) kept")
     ap.add_argument("--sel-keep-last", type=int, default=1, help="newest observations left untouched")
+    ap.add_argument("--step-cap", type=int, default=0,
+                    help="under memory pressure, agents that have taken this many steps answer now (0 = off)")
+    ap.add_argument("--step-cap-trigger", choices=["pressure", "queue"], default="pressure",
+                    help="when the step cap applies: resident-KV pressure, or tasks waiting for admission")
     ap.add_argument("--sel-trigger", choices=["always", "pressure"], default="always",
                     help="trim at every tool call, or only while the KV manager reports memory pressure")
     ap.add_argument("--mock-tax", type=float, help="MockLLM only: extra decode seconds per generated token for "

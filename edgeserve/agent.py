@@ -75,11 +75,25 @@ class TaskTrace:
 
 class Agent:
     def __init__(self, llm: Any, corpus: Corpus, events: EventLog, seed: int = 0,
-                 delay_scale: float = 1.0, kvm: Any = None, selective: Any = None) -> None:
+                 delay_scale: float = 1.0, kvm: Any = None, selective: Any = None, step_cap: int = 0,
+                 step_cap_trigger: str = "pressure") -> None:
         self.llm, self.corpus, self.events = llm, corpus, events
         self.seed, self.delay_scale = seed, delay_scale
         self.kvm = kvm   # edgeserve.kvm.KVManager, or None for the Phase 1 baseline
         self.selective = selective   # edgeserve.kvtrim.SelectiveKV, or None
+        # >0: while the KV budget is short, an agent that has taken this many steps answers now (the usual
+        # forced finish), so its KV goes to other tasks. 0 = off: agent v3 unchanged. What "short" means:
+        #   pressure  resident KV: a request waits at the gate, or the pool is nearly full (kvm.under_pressure)
+        #   queue     reservations: a task waits for admission because the in-flight tasks' projected peaks
+        #             fill the budget (kvm.admission_backlog)
+        if step_cap_trigger not in ("pressure", "queue"):
+            raise ValueError(f"unknown step-cap trigger {step_cap_trigger!r}")
+        self.step_cap, self.step_cap_trigger = step_cap, step_cap_trigger
+
+    def _budget_short(self) -> bool:
+        if self.kvm is None:
+            return False
+        return self.kvm.admission_backlog() if self.step_cap_trigger == "queue" else self.kvm.under_pressure()
 
     async def _generate(self, trace: TaskTrace, prompt: Prompt, step: int, kind: str,
                         n_predict: int, stop: list[str], ignore_eos: bool = False) -> tuple[LLMResult, StepRecord]:
@@ -222,6 +236,13 @@ class Agent:
                 await self.kvm.on_tool_end(trace.slot)
             p.add("control", f"\nObservation {n}: ")
             p.extend(obs.pieces)
+            if self.step_cap and self.step_cap <= n < profile.max_steps and self._budget_short():
+                # Agents still searching after k steps rarely end correct but hold much of the pool
+                # (analysis/value_alloc.py): under memory pressure, take the forced finish now.
+                trace.status = "forced"
+                self.events.emit("step_cap", task_id=trace.task_id, step=n, cap=self.step_cap,
+                                 trigger=self.step_cap_trigger)
+                break
         else:
             trace.status = "forced"
 

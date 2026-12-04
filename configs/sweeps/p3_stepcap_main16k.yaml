@@ -1,0 +1,39 @@
+# Step cap under a full admission budget (idea C) in the main experiment's setting: does it hold under bursty
+# open-loop load, not only at t=0? configs/sweeps/p3_stepcap16k.yaml has the capacity runs and the rationale.
+# Setting = p3_main16k (test 500: 350 react_long + 150 react_short; bursty 60 s busy / quiet; 50 / 80 / 110% of the
+# base's dev capacity 53.5 tasks/min; the same three arrival sequences, round r uses seed r-1), selective KV as in
+# the main experiment (rho 1.5, BM25 keep 0.3, trim after use). Two configurations, same code (branch
+# step-cap-under-pressure from tag p3-results), run back to back per round and load:
+#   kv     selective KV, flag off (fresh runs of p3_main16k's kv; the old ones serve as a drift check)
+#   kvcap  + step cap 4 while a task waits for admission (--step-cap 4 --step-cap-trigger queue)
+# Rule fixed in advance (as in p3_main16k): goodput compared at 110% only; task latency p95 / p99 at 80% and 110%;
+# clear = |mean gap| > 2 x the larger sd over the 3 rounds. Quality: paired per-task dF1 per load (3 rounds
+# pooled) within +-0.03. Expected at 50%: little admission backlog, so few cuts and a tie (reported, not decided).
+# Stop rule: these 18 runs only (about 4 h), whatever the result. Report:
+#   uv run python -m analysis.p3_main results/p3_stepcap_main16k --capacity 53.5 --a kv --b kvcap
+# Result (2026-12-04 overnight): nothing clear. 110% goodput 28.8 vs 29.3 (-1.8%, bar 1.2: open-loop goodput is
+# capped by the arrival rate); latency p95 -20% at 110% (33.3 vs 41.6 s, bar 9.0), -23% at 80% (17.8 vs 23.1 s,
+# bar 6.3), better in the mean but not clear. Paired dF1 -0.004 / -0.006 / +0.005 at 110 / 80 / 50%. Cuts per run
+# 67-77 (110%), 40-55 (80%), 2-11 (50%). Fresh kv rows match p3_main16k's kv (29.3 vs 28.9, p95 41.6 vs 40.6).
+name: p3_stepcap_main16k
+defaults: {ctx: 16384, parallel: 64, delay_scale: 1.0, k: 8, llama_server: ~/llama.cpp/build/bin/llama-server,
+           sel_scorer: bm25, sel_keep: 0.3, sel_keep_last: 0, policy: base_fork, overcommit: 1.5, selective: kv}
+points:
+  - {name: r1_l110_kv, workload: workloads/p3_main16k_l110_s0.json}
+  - {name: r1_l110_kvcap, workload: workloads/p3_main16k_l110_s0.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r1_l80_kv, workload: workloads/p3_main16k_l80_s0.json}
+  - {name: r1_l80_kvcap, workload: workloads/p3_main16k_l80_s0.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r1_l50_kv, workload: workloads/p3_main16k_l50_s0.json}
+  - {name: r1_l50_kvcap, workload: workloads/p3_main16k_l50_s0.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r2_l110_kv, workload: workloads/p3_main16k_l110_s1.json}
+  - {name: r2_l110_kvcap, workload: workloads/p3_main16k_l110_s1.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r2_l80_kv, workload: workloads/p3_main16k_l80_s1.json}
+  - {name: r2_l80_kvcap, workload: workloads/p3_main16k_l80_s1.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r2_l50_kv, workload: workloads/p3_main16k_l50_s1.json}
+  - {name: r2_l50_kvcap, workload: workloads/p3_main16k_l50_s1.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r3_l110_kv, workload: workloads/p3_main16k_l110_s2.json}
+  - {name: r3_l110_kvcap, workload: workloads/p3_main16k_l110_s2.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r3_l80_kv, workload: workloads/p3_main16k_l80_s2.json}
+  - {name: r3_l80_kvcap, workload: workloads/p3_main16k_l80_s2.json, step_cap: 4, step_cap_trigger: queue}
+  - {name: r3_l50_kv, workload: workloads/p3_main16k_l50_s2.json}
+  - {name: r3_l50_kvcap, workload: workloads/p3_main16k_l50_s2.json, step_cap: 4, step_cap_trigger: queue}

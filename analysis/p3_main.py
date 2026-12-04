@@ -129,6 +129,8 @@ def main() -> None:
     ap.add_argument("--capacity", type=float, required=True,
                     help="base capacity the loads were set from, tasks/min (results/p3_main16k_capacity.txt)")
     ap.add_argument("--json")
+    ap.add_argument("--a", default="base", help="reference configuration (point name suffix)")
+    ap.add_argument("--b", default="kv", help="configuration compared with --a")
     args = ap.parse_args()
 
     runs: dict[tuple[int, str], dict[int, dict[str, Any]]] = {}
@@ -157,10 +159,10 @@ def main() -> None:
               f"{(r['idle_share'] or 0):>5.2f} {(r['peak_books'] or 0):>6.0f} {r['server_overflows']:>3.0f} "
               f"{(r['load'] or 0):>5.0%}")
 
-    print("\nrule fixed in advance (|gap| > 2 x larger sd): kv vs base")
+    print(f"\nrule fixed in advance (|gap| > 2 x larger sd): {args.b} vs {args.a}")
     decision: dict[str, Any] = {}
     for load, keys in ((110, ("goodput", "lat_p95", "lat_p99")), (80, ("lat_p95", "lat_p99")), (50, ())):
-        a, b = rows.get(f"l{load}_base"), rows.get(f"l{load}_kv")
+        a, b = rows.get(f"l{load}_{args.a}"), rows.get(f"l{load}_{args.b}")
         if not a or not b:
             continue
         for key in keys:
@@ -168,12 +170,12 @@ def main() -> None:
             decision[f"l{load}_{key}"] = v
             rel = f"{v['rel']:+.1%}" if v["rel"] is not None else "n/a"
             gap = f"{v['gap']:+8.2f}" if v["gap"] is not None else "n/a"
-            print(f"  {load:>3}% {key:8} base {a[key]}  kv {b[key]}  gap {gap} ({rel})  bar {v['bar']}  -> {v['verdict']}")
-        pairs = [(runs[(load, "base")][k]["_f1"], runs[(load, "kv")][k]["_f1"])
-                 for k in runs[(load, "base")] if k in runs[(load, "kv")]]
+            print(f"  {load:>3}% {key:8} {args.a} {a[key]}  {args.b} {b[key]}  gap {gap} ({rel})  bar {v['bar']}  -> {v['verdict']}")
+        pairs = [(runs[(load, args.a)][k]["_f1"], runs[(load, args.b)][k]["_f1"])
+                 for k in runs[(load, args.a)] if k in runs[(load, args.b)]]
         f1 = {p or "all": paired_f1(pairs, p) for p in (None, "react_long", "react_short")}
         decision[f"l{load}_f1"] = f1
-        print(f"  {load:>3}% paired F1 kv - base: " + "  ".join(f"{k} {v['df1']:+.3f} {v['ci95']}" for k, v in f1.items() if v["n"]))
+        print(f"  {load:>3}% paired F1 {args.b} - {args.a}: " + "  ".join(f"{k} {v['df1']:+.3f} {v['ci95']}" for k, v in f1.items() if v["n"]))
 
     if args.json:
         Path(args.json).write_text(json.dumps({"rows": rows, "decision": decision}, indent=1),

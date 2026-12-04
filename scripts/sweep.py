@@ -46,7 +46,7 @@ DEFAULTS: dict[str, Any] = {"ctx": 65536, "parallel": 64, "cache_ram": 0, "extra
                             "pin": True, "cache": True, "reps": 1, "task_timeout": 900, "seed": 0, "port": 8080,
                             "policy": "fixed_k"}
 RUNNER_OPTS = ("overcommit", "pressure", "slots",
-               "selective", "sel_scorer", "sel_keep", "sel_keep_last", "sel_trigger")
+               "selective", "sel_scorer", "sel_keep", "sel_keep_last", "sel_trigger", "step_cap", "step_cap_trigger")
 
 
 def wait_healthy(url: str, proc: subprocess.Popen, timeout_s: float = 300.0) -> bool:
