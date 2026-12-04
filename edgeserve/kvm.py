@@ -3,7 +3,8 @@
 Its jobs, all through controls llama-server exposes over HTTP:
 1. Admission. A task is admitted (FIFO) while the sum of every in-flight task's projected peak KV
    stays within rho x pool. rho > 1 overcommits on purpose: agents in tool calls can be
-   asked to give their KV back.
+   asked to give their KV back. If the FIFO head is still blocked when no tasks are in flight,
+   it runs alone and every request is sized with the tokenizer before it reaches the gate.
 2. Gate. Before a request is sent, the manager checks that the slot's estimated size after the
    request fits next to everything else resident. If not, it frees room (finished agents' KV,
    then idle agents' KV, then KV of agents queued behind at the gate) or makes the request
@@ -139,6 +140,7 @@ class KVManager:
         self.cond = asyncio.Condition()
         self.admit_q: deque[str] = deque()
         self.waiters: deque[int] = deque()
+        self.solo_slot: int | None = None
         self.decoding = 0
         self.prefill_s_per_token = PREFILL_S_PER_TOKEN
         self._seq = itertools.count(1)
@@ -382,7 +384,7 @@ class KVManager:
         try:
             while True:
                 async with self.cond:
-                    if self.admit_q[0] != task_id:
+                    if self.admit_q[0] != task_id or self.solo_slot is not None:
                         await self.cond.wait()
                         continue
                     reserved = self.reserved()
@@ -390,6 +392,14 @@ class KVManager:
                         self._settle_backfill(reserved)
                     if reserved + own_peak <= self.policy.overcommit * self.pool:
                         rec = self._assign(task_id, profile, peak, slot)
+                    elif not any(r.task_id is not None for r in self.recs.values()):
+                        # Nothing in flight can free more peak budget. Let the request gate
+                        # decide what this task can run on its own.
+                        rec = self._assign(task_id, profile, peak, slot)
+                        self.solo_slot = rec.slot
+                        self.events.emit("kv_admit_solo", task_id=task_id, slot=rec.slot,
+                                         projected=reserved + own_peak,
+                                         budget=self.policy.overcommit * self.pool)
                     elif first is not None and (candidate := self._backfill_candidate(first, prompt_tokens, slot)):
                         if prompt_tokens is None:
                             # Tokenize only a candidate at the FIFO head, outside the accounting lock.
@@ -428,7 +438,7 @@ class KVManager:
 
     async def admit(self, task_id: str, profile: str, slot: int | None = None,
                     *, first: FirstTurn | None = None) -> int:
-        """Admit the FIFO head under the peak budget or book its first turn in spare KV."""
+        """Admit the FIFO head by peak budget, alone as a fallback, or through backfill."""
         peak = self.projected_peak(profile)
         t0 = time.monotonic()
         if self.policy.admission:
@@ -450,21 +460,29 @@ class KVManager:
     async def before_generate(self, slot: int, prompt_chars: int, n_predict: int,
                               prefix: str | None = None, *, prompt: str | None = None) -> None:
         rec = self.recs[slot]
+        solo = self.solo_slot == slot
         if rec.restore is not None:          # a prefetch started at tool end: let it finish
             await asyncio.gather(rec.restore, return_exceptions=True)
             rec.restore = None
-        rec.no_refork = False
-        if self.policy.fork_prefix and prefix and (rec.tokens == 0 or rec.ctx_tokens == 0):
+        rec.no_refork = solo
+        if not solo and self.policy.fork_prefix and prefix and (rec.tokens == 0 or rec.ctx_tokens == 0):
             # The slot holds none of this task's context: take the system prompt from a golden slot
             # instead of prefilling (and storing) another copy of it.
             await self._fork_prefix(rec, prefix)
         actual = None
-        if self.policy.backfill != "off" and rec.tool is not None and prompt is not None:
+        if prompt is not None and (solo or (self.policy.backfill != "off" and rec.tool is not None)):
             actual = await self.llm.count_tokens(prompt)
+        if solo and actual is None:
+            raise RuntimeError("could not count prompt tokens for single-task KV admission")
         async with self.cond:
-            need = max(self.estimate(rec, prompt_chars), actual or 0) + n_predict
+            if solo and rec.shared:
+                # Release an inherited fork so the cache that backs it is also evictable.
+                await self._erase(rec)
+                self._set(rec, "dropped")
+            estimated = 0 if solo else self.estimate(rec, prompt_chars)
+            need = max(estimated, actual or 0) + n_predict
             rec.tool = None
-            if self.policy.gate:
+            if self.policy.gate or solo:
                 if rec.first_need:
                     need = max(need, rec.first_need)
                     await self._wait_first_turn(rec, need)
@@ -561,6 +579,9 @@ class KVManager:
                 self._log_backfill(rec, "settle", "released")
             rec.first_need = 0
             rec.tool = None
+            if self.solo_slot == slot:
+                self.solo_slot = None
+                rec.no_refork = False
             rec.task_id, rec.peak, rec.ctx_tokens, rec.ctx_chars = None, 0, 0, 0
             if rec.slot in self.waiters:
                 self.waiters.remove(rec.slot)

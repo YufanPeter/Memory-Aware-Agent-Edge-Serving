@@ -1,5 +1,8 @@
 """KV manager (edgeserve/kvm.py) against MockLLM's shared pool."""
 import asyncio
+from dataclasses import replace
+
+import pytest
 
 from edgeserve.agent import Agent
 from edgeserve.events import EventLog
@@ -98,6 +101,66 @@ async def test_admission_is_fifo_and_bounded(corpus, item):
     assert order == [f"t{k}" for k in range(6)]
     assert running["max"] == 2                            # 2 x (peak + 50) fits in 2.5 x peak, 3 do not
     assert llm.overflows == 0 and all(t.status == "ok" for t in traces)
+
+
+@pytest.mark.parametrize("oversize", [False, True])
+async def test_fifo_head_above_peak_budget_makes_progress(corpus, item, oversize):
+    pool = 4096
+    llm = MockLLM(two_searches, pool_tokens=pool)
+    events = EventLog()
+    kvm = KVManager(llm, events, get_policy("base_fork"), pool, 8)
+    agent = Agent(llm, corpus, events, delay_scale=0, kvm=kvm)
+    long_profile = Profile(name="react_long", few_shot=2, delay=DELAY)
+    short_profile = Profile(name="react_short", few_shot=2, delay=DELAY)
+    long_item = replace(item, question=item.question + " word" * pool) if oversize else item
+
+    first = await asyncio.wait_for(kvm.admit("long", long_profile.name), timeout=1)
+    following = asyncio.create_task(kvm.admit("short", short_profile.name))
+    try:
+        await asyncio.sleep(0)
+        assert not following.done()
+        trace = await asyncio.wait_for(agent.run("long", long_item, long_profile, first), timeout=1)
+        assert trace.status == ("ctx_overflow" if oversize else "ok")
+        assert bool(llm.calls) is not oversize
+    finally:
+        await kvm.release(first)
+
+    second = await asyncio.wait_for(following, timeout=1)
+    try:
+        trace = await asyncio.wait_for(agent.run("short", item, short_profile, second), timeout=1)
+        assert trace.status == "ok"
+    finally:
+        await kvm.release(second)
+    assert not kvm.admit_q and not kvm.waiters
+    assert kvm.stats.refused == int(oversize)
+    assert [e["task_id"] for e in events.events if e["type"] == "kv_admit_solo"] == ["long"]
+    assert not llm.overflows and not llm.purges
+
+
+async def test_solo_gate_uses_the_full_budget_with_an_existing_golden_slot():
+    pool = 4096
+    llm = MockLLM(lambda _: "done", pool_tokens=pool)
+    kvm = KVManager(llm, EventLog(), get_policy("base_fork"), pool, 8)
+    prefix = "system. " * 50
+    initial_prompt = prefix + "Short question. "
+    short = await kvm.admit("short", "react_short")
+    await kvm.before_generate(short, len(initial_prompt), 1, prefix, prompt=initial_prompt)
+    res = await llm.generate(initial_prompt, 1, [], short)
+    await kvm.after_generate(short, len(initial_prompt), res)
+    await kvm.release(short)
+    assert kvm.recs[short].shared and kvm.golden
+
+    long = await asyncio.wait_for(kvm.admit("long", "react_long"), timeout=1)
+    assert long == short
+    # Exact tokenization fits at the gate limit; the character estimate would overshoot it.
+    prompt = prefix + "word" * (kvm.limit - 1 - llm.tokens(prefix))
+    await asyncio.wait_for(kvm.before_generate(long, len(prompt), 1, prefix, prompt=prompt), timeout=1)
+    assert kvm.resident() == kvm.limit and not kvm.recs[long].shared and not kvm.golden
+    res = await llm.generate(prompt, 1, [], long)
+    assert res.ok
+    await kvm.after_generate(long, len(prompt), res)
+    await kvm.release(long)
+    assert kvm.resident() == llm.resident_tokens()
 
 
 async def test_offload_restores_the_cache(corpus, item):
