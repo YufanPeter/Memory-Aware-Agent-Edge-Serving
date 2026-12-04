@@ -4,7 +4,7 @@ CSE 291A course project. HotpotQA ReAct agents served by llama.cpp under a bound
 
 - **Phase 1** (done): an instrumented, reproducible HotpotQA agent workload replayed by a FIFO,
   fixed-concurrency runner, and measurements of what limits throughput
-  ([report](docs/phase1_report.pdf), [details](docs/phase1_details.md)).
+  ([details](docs/phase1_details.md)).
 - **Phase 2** (experiments done, final report due 12/9): a KV manager that admits agents by KV
   budget and never overflows the pool (the *base*), and **selective KV**: once an agent has used a
   search result, the less relevant sentences are deleted from its KV in place (a llama-server patch),

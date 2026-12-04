@@ -1,7 +1,7 @@
 # Phase 1 Technical Notes: Memory-Aware Agent Edge Serving
 
-Full measurements, runtime probes, cost model and reproduction steps behind the 2-page Phase 1
-report (`phase1/report.tex`, PDF: `phase1_report.pdf`). Raw data is in `results/`.
+Full measurements, runtime probes, cost model and reproduction steps of Phase 1 (the submitted
+2-page Phase 1 report is not kept in this repo). Raw data is in `results/`.
 
 ## 1. Problem and question
 
