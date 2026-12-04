@@ -3,10 +3,9 @@
 Its jobs, all through controls llama-server exposes over HTTP:
 1. Admission. A task is admitted (FIFO) while the sum of every in-flight task's projected peak KV
    stays within rho x pool. rho > 1 overcommits on purpose: agents in tool calls can be
-   asked to give their KV back. If the FIFO head is still blocked when no tasks are in flight,
-   it runs alone and every request is sized with the tokenizer before it reaches the gate.
-2. Gate. Before a request is sent, the manager checks that its prompt tokens and generation budget
-   fit next to everything else resident. If not, it frees room (finished agents' KV,
+   asked to give their KV back.
+2. Gate. Before a request is sent, the manager checks that the slot's estimated size after the
+   request fits next to everything else resident. If not, it frees room (finished agents' KV,
    then idle agents' KV, then KV of agents queued behind at the gate) or makes the request
    wait. A request that would overflow the pool is never sent: llama-server would fail every
    request in flight (Phase 1 E0a).
@@ -46,12 +45,11 @@ PEAK_WINDOW = 64
 PEAK_SAFETY = 1.05
 PEAK_P95 = {"react_short": 2500, "react_long": 6250, "react_explain": 3250, "oneshot_long": 3900,
             "closedbook": 600}
-# Dev p90 of next-turn private growth after trim, including the next output cap.
-# Calibrated on the two in-place KV runs at rho 1.75 in results/p3_cap16k.
-TOOL_GROWTH = {
-    "react_long": {"search": 1569, "lookup": 176},
-    "react_short": {"search": 307, "lookup": 190},
-}
+# Token estimates for text the server has not seen yet. Qwen2.5 averages ~4 chars/token on this
+# workload; we round so that estimates err on the large side: added text counts 1 token per 3
+# chars, removed text (selective KV) 1 token per 4.5 chars.
+CHARS_PER_TOKEN_ADD = 3.0
+CHARS_PER_TOKEN_DEL = 4.5
 # Phase 1 measurements on A10G / b11960 (docs/phase1_details.md §4.2); prefill and decode step
 # time are refined online from server timings.
 PREFILL_S_PER_TOKEN = 1 / 4550
@@ -64,7 +62,9 @@ N_GOLDEN = 3   # one golden slot per system prompt: react, react_explain, onesho
 
 
 class KVBudgetExceeded(RuntimeError):
-    """A request exceeds the KV pool even after reclaiming unrelated slots."""
+    """A request needs more KV than the pool can ever give it: its own tokens plus the golden slots
+    (never evicted) exceed the pool. Waiting cannot help, so the request is refused instead of
+    blocking the gate for every agent queued behind it."""
 
 
 def family_of(profile: str) -> str:
@@ -72,13 +72,6 @@ def family_of(profile: str) -> str:
     if profile.startswith("oneshot") or profile == "closedbook":
         return "oneshot"
     return "explain" if profile == "react_explain" else "react"
-
-
-@dataclass(frozen=True)
-class FirstTurn:
-    prompt: str
-    prefix: str
-    n_predict: int
 
 
 @dataclass
@@ -92,17 +85,14 @@ class SlotRec:
     state: str = "free"
     tokens: int = 0              # tokens this slot holds (or has reserved) in the pool; 0 if not resident
     ctx_tokens: int = 0          # the owner's context after its last request (what it needs back)
+    ctx_chars: int = 0           # characters of that context
     peak: int = 0                # projected peak, reserved at admission
     max_ctx: int = 0             # largest context the current task has reached
     seq: int = 0                 # placement order: the most recently placed KV likely sits at the top
     gave_up: bool = False        # already released once during the current tool call
-    refork: tuple[str, int] | None = None  # verified golden key and reusable token count
+    no_refork: bool = False      # re-forking the prefix failed for the current request: size it with the prefix
     timer: asyncio.Task | None = None
     restore: asyncio.Task | None = None
-    tool: str | None = None      # growth forecast remains in effect until the next turn is ready
-    borrowed: bool = False       # this task was admitted in excess of the peak budget
-    first_pending: bool = False  # first turn has yet to dispatch, even if its booking was revoked
-    first_booking: int = 0       # private first-turn tokens committed before the request starts
 
 
 @dataclass
@@ -121,25 +111,21 @@ class KVStats:
     forked_tokens: int = 0
     refused: int = 0             # requests refused: they could never fit (KVBudgetExceeded)
     prime_skipped: int = 0       # golden slot not primed for lack of room (request prefilled its prompt)
-    backfill: dict[str, int] = field(default_factory=dict)
 
 
 class KVManager:
     def __init__(self, llm: Any, events: EventLog, policy: Policy, pool_tokens: int, n_slots: int) -> None:
         self.llm, self.events, self.policy, self.pool = llm, events, policy, pool_tokens
-        self.limit = int((1 - policy.margin) * pool_tokens)
         self.recs = {s: SlotRec(s) for s in range(n_slots)}
         self.cond = asyncio.Condition()
         self.admit_q: deque[str] = deque()
         self.waiters: deque[int] = deque()
-        self.solo_slot: int | None = None
         self.decoding = 0
         self.prefill_s_per_token = PREFILL_S_PER_TOKEN
         self._seq = itertools.count(1)
         self.peak_obs: dict[str, deque[int]] = {}
         self.stats = KVStats()
         self.golden: dict[str, tuple[int, int]] = {}     # prefix key -> (golden slot, prefix tokens)
-        self.golden_ids: dict[str, tuple[int, ...]] = {}
         self.family_prefix: dict[str, int] = {}          # family -> tokens it shares through a golden slot
         self.golden_family: dict[str, str] = {}          # prefix key -> family that forks it
         self._priming: set[int] = set()                  # golden slots being primed right now
@@ -159,8 +145,8 @@ class KVManager:
     # --- accounting -----------------------------------------------------------------------
 
     def resident(self) -> int:
-        """Resident and committed tokens, counting each shared prefix once."""
-        return sum(r.tokens - min(r.shared, r.tokens) + r.first_booking for r in self.recs.values())
+        """Pool tokens in use: every slot's own tokens; shared prefixes count once (golden slots)."""
+        return sum(r.tokens - min(r.shared, r.tokens) for r in self.recs.values())
 
     @staticmethod
     def own(rec: SlotRec, tokens: int) -> int:
@@ -186,12 +172,12 @@ class KVManager:
         one, which it forks again before its request goes out (_refork_locked). Evicting that slot never
         makes room for `rec`, which would then hold the same prefix itself. None when `rec` holds its own
         copy of the prefix, or its re-fork failed."""
-        if not self.policy.fork_prefix:
+        if not self.policy.fork_prefix or rec.no_refork:
             return None
         if rec.shared:
             key = rec.prefix_key
-        elif rec.tokens == 0 and rec.refork is not None:
-            key = rec.refork[0]
+        elif rec.tokens == 0:
+            key = next((k for k, fam in self.golden_family.items() if fam == rec.family), "")
         else:
             return None
         got = self.golden.get(key)
@@ -203,8 +189,8 @@ class KVManager:
         again before the request does not hold the prefix itself (sizing it with the prefix counted the
         prefix twice, next to the golden slot it relies on, so such a request could wait forever)."""
         g = self._golden_of(rec)
-        if g is not None and not rec.shared and rec.refork is not None:
-            return max(0, need - rec.refork[1])
+        if g is not None and not rec.shared:
+            return max(0, need - self.golden[g.prefix_key][1])
         return self.own(rec, need)
 
     def _never_fits(self, rec: SlotRec, need: int, limit: float) -> bool:
@@ -231,10 +217,9 @@ class KVManager:
 
     async def _evict_golden(self, g: SlotRec) -> None:
         """Erase a golden slot (callers hold self.cond); its prompt is primed again when needed."""
-        await self._erase(g)
+        await self._slot_op("erase", g)
         key = g.prefix_key
         self.golden.pop(key, None)
-        self.golden_ids.pop(key, None)
         fam = self.golden_family.pop(key, None)
         if fam is not None:
             self.family_prefix.pop(fam, None)
@@ -262,23 +247,15 @@ class KVManager:
             rec.prefix_key = ""
         if state != rec.state or tokens is not None:
             self.events.emit("kv_state", task_id=rec.task_id, slot=rec.slot, frm=rec.state, to=state,
-                             tokens=rec.tokens, shared=rec.shared, resident=self.resident(),
-                             first_booking=rec.first_booking)
+                             tokens=rec.tokens, shared=rec.shared, resident=self.resident())
         rec.state = state
         self.stats.peak_resident = max(self.stats.peak_resident, self.resident())
 
-    async def _tokenize(self, text: str, kind: str, task_id: str | None = None) -> tuple[int, ...] | None:
-        t0 = time.monotonic()
-        ids = await self.llm.prompt_token_ids(text)
-        self.events.emit("kv_tokenize", task_id=task_id, kind=kind, ok=bool(ids),
-                         tokens=len(ids) if ids else 0, wall_ms=round((time.monotonic() - t0) * 1000, 3))
-        return ids or None
-
-    def _shared_prefix(self, key: str, ids: tuple[int, ...]) -> int:
-        prefix = self.golden_ids.get(key, ())
-        # Tokenization can change at the text boundary. The server also evaluates at least one token.
-        limit = min(len(prefix), len(ids) - 1)
-        return next((i for i in range(limit) if ids[i] != prefix[i]), limit)
+    def estimate(self, rec: SlotRec, prompt_chars: int) -> int:
+        """Tokens the slot will hold once this prompt is prefilled."""
+        delta = prompt_chars - rec.ctx_chars
+        rate = CHARS_PER_TOKEN_ADD if delta >= 0 else CHARS_PER_TOKEN_DEL
+        return max(0, int(rec.ctx_tokens + delta / rate) + 1)
 
     # --- costs (section 1.2 of the plan) ---------------------------------------------------
 
@@ -312,148 +289,28 @@ class KVManager:
             return min(empty, key=lambda r: r.slot).slot
         return max(free, key=lambda r: r.seq).slot
 
-    def _assign(self, task_id: str, profile: str, peak: int, slot: int | None) -> SlotRec:
-        rec = self.recs[self._choose_slot(profile) if slot is None else slot]
-        rec.family = family_of(profile)
-        rec.task_id, rec.profile, rec.peak = task_id, profile, peak
-        rec.ctx_tokens = rec.max_ctx = 0
-        rec.refork = None
-        rec.gave_up = False
-        self._set(rec, "ready" if rec.tokens else "free")
-        return rec
-
-    def _borrower(self) -> SlotRec | None:
-        return next((rec for rec in self.recs.values() if rec.borrowed), None)
-
-    def _resume_budget(self) -> int | None:
-        if self.policy.backfill != "reserved":
-            return 0
-        total = 0
-        for rec in self.recs.values():
-            if rec.tool is None:
-                continue
-            growth = TOOL_GROWTH.get(rec.profile, {}).get(rec.tool)
-            if growth is None:
-                return None  # no calibrated forecast for this in-flight tool
-            total += max(0, self._own_need(rec, rec.ctx_tokens + growth) - self.own(rec, rec.tokens))
-        return total
-
-    def _backfill_candidate(self, first: FirstTurn, ids: tuple[int, ...] | None,
-                            slot: int | None) -> tuple[SlotRec, int, int, int] | None:
-        if first.n_predict < 0 or self.waiters or self._borrower() is not None:
-            return None
-        if not getattr(self.llm, "cache_prompt", True):
-            return None
-        key = hashlib.sha1(first.prefix.encode()).hexdigest()[:12]
-        golden = self.golden.get(key)
-        if golden is None or self.recs[golden[0]].state != "golden":
-            return None
-        shared = self._shared_prefix(key, ids) if ids is not None else golden[1]
-        # Before tokenization use only the known prefix as a lower bound to screen candidates.
-        if not shared:
-            return None
-        need = (len(ids) if ids is not None else shared) + first.n_predict
-        resume = self._resume_budget()
-        if resume is None or self.resident() + resume + need - shared > self.limit:
-            return None
-        slots = self.recs.values() if slot is None else (self.recs[slot],)
-        empty = next((rec for rec in slots if rec.task_id is None and rec.state == "free"), None)
-        return (empty, need, resume, shared) if empty is not None else None
-
-    def _log_backfill(self, rec: SlotRec, action: str, reason: str, **details: int) -> None:
-        self.stats.backfill[action] = self.stats.backfill.get(action, 0) + 1
-        self.events.emit("kv_backfill", task_id=rec.task_id, slot=rec.slot, action=action, reason=reason,
-                         resident=self.resident(), limit=self.limit, first_booking=rec.first_booking, **details)
-
-    def _revoke_first(self, rec: SlotRec, reason: str) -> None:
-        if rec.first_booking:
-            released = rec.first_booking
-            rec.first_booking = 0
-            self._set(rec, rec.state, tokens=rec.tokens)
-            self._log_backfill(rec, "revoke", reason, released=released)
-            self.cond.notify_all()
-
-    def _settle_backfill(self, reserved: int) -> None:
-        borrower = self._borrower()
-        if borrower is not None and not borrower.first_pending and reserved <= self.policy.overcommit * self.pool:
-            borrower.borrowed = False
-            self._log_backfill(borrower, "settle", "peak_budget")
-
-    async def _admit_fifo(self, task_id: str, profile: str, peak: int, slot: int | None,
-                          first: FirstTurn | None) -> int:
-        ids = None
-        async with self.cond:
-            self.admit_q.append(task_id)
-            own_peak = peak - self.credit(family_of(profile))
-        queued = True
-        try:
-            while True:
-                async with self.cond:
-                    if self.admit_q[0] != task_id or self.solo_slot is not None:
-                        await self.cond.wait()
-                        continue
-                    reserved = self.reserved()
-                    if self.policy.backfill != "off":
-                        self._settle_backfill(reserved)
-                    if reserved + own_peak <= self.policy.overcommit * self.pool:
-                        rec = self._assign(task_id, profile, peak, slot)
-                    elif not any(r.task_id is not None for r in self.recs.values()):
-                        # Nothing in flight can free more peak budget. Let the request gate
-                        # decide what this task can run on its own.
-                        rec = self._assign(task_id, profile, peak, slot)
-                        self.solo_slot = rec.slot
-                        self.events.emit("kv_admit_solo", task_id=task_id, slot=rec.slot,
-                                         projected=reserved + own_peak,
-                                         budget=self.policy.overcommit * self.pool)
-                    elif first is not None and (candidate := self._backfill_candidate(first, ids, slot)):
-                        if ids is None:
-                            # Tokenize only a candidate at the FIFO head, outside the accounting lock.
-                            rec = None
-                        else:
-                            rec, need, resume, shared = candidate
-                            before = self.resident()
-                            rec.family = family_of(profile)
-                            await self._refork_locked(rec, first.prefix, shared)
-                            if not rec.shared:
-                                first = None
-                                continue
-                            self._assign(task_id, profile, peak, rec.slot)
-                            rec.ctx_tokens = rec.shared
-                            rec.borrowed = rec.first_pending = True
-                            rec.first_booking = need - rec.shared
-                            self._set(rec, "ready", tokens=rec.tokens)
-                            self._log_backfill(rec, "grant", "peak_budget", resident_before=before,
-                                               resume=resume, first_private=rec.first_booking)
-                    else:
-                        await self.cond.wait()
-                        continue
-                    if rec is not None:
-                        self.admit_q.popleft()
-                        queued = False
-                        self.cond.notify_all()
-                        return rec.slot
-                ids = await self._tokenize(first.prompt, "backfill", task_id)
-                if ids is None:
-                    first = None  # the ordinary admission path remains available
-        finally:
-            if queued:
-                async with self.cond:
-                    self.admit_q.remove(task_id)
-                    self.cond.notify_all()
-
-    async def admit(self, task_id: str, profile: str, slot: int | None = None,
-                    *, first: FirstTurn | None = None) -> int:
-        """Admit the FIFO head by peak budget, alone as a fallback, or through backfill."""
+    async def admit(self, task_id: str, profile: str, slot: int | None = None) -> int:
+        """Admit a task (FIFO, by projected peak KV when the policy admits by KV) and return its
+        slot: the worker's own slot when `slot` is given, otherwise one chosen for prefix reuse."""
         peak = self.projected_peak(profile)
         t0 = time.monotonic()
-        if self.policy.admission:
-            if self.policy.backfill == "off" or profile not in TOOL_GROWTH:
-                first = None
-            slot = await self._admit_fifo(task_id, profile, peak, slot, first)
-        else:
-            async with self.cond:
-                slot = self._assign(task_id, profile, peak, slot).slot
-                self.cond.notify_all()
+        async with self.cond:
+            if self.policy.admission:
+                self.admit_q.append(task_id)
+                own_peak = peak - self.credit(family_of(profile))
+                await self.cond.wait_for(
+                    lambda: self.admit_q[0] == task_id
+                    and self.reserved() + own_peak <= self.policy.overcommit * self.pool)
+                self.admit_q.popleft()
+            if slot is None:
+                slot = self._choose_slot(profile)
+            rec = self.recs[slot]
+            rec.family = family_of(profile)
+            rec.task_id, rec.profile, rec.peak = task_id, profile, peak
+            rec.ctx_tokens = rec.ctx_chars = rec.max_ctx = 0
+            rec.gave_up = False
+            self._set(rec, "ready" if rec.tokens else "free")
+            self.cond.notify_all()
         wait = time.monotonic() - t0
         self.stats.admit_wait_s += wait
         if self.policy.admission:
@@ -462,94 +319,67 @@ class KVManager:
 
     # --- the agent's hooks ------------------------------------------------------------------
 
-    async def before_generate(self, slot: int, prompt: str, n_predict: int, prefix: str | None = None) -> None:
-        if n_predict < 0:
-            raise ValueError("KV admission requires a finite generation budget")
+    async def before_generate(self, slot: int, prompt_chars: int, n_predict: int,
+                              prefix: str | None = None) -> None:
         rec = self.recs[slot]
-        solo = self.solo_slot == slot
-        ids = await self._tokenize(prompt, "request", rec.task_id)
-        if ids is None:
-            raise RuntimeError("could not tokenize prompt for KV admission")
-        need = len(ids) + n_predict
         if rec.restore is not None:          # a prefetch started at tool end: let it finish
             await asyncio.gather(rec.restore, return_exceptions=True)
             rec.restore = None
-        rec.refork = None
-        if not solo and self.policy.fork_prefix and prefix and getattr(self.llm, "cache_prompt", True):
-            if rec.tokens == 0 or rec.ctx_tokens == 0:
-                await self._fork_prefix(rec, prefix, ids)
-            else:
-                key = hashlib.sha1(prefix.encode()).hexdigest()[:12]
-                shared = self._shared_prefix(key, ids)
-                if shared:
-                    rec.refork = key, shared
+        rec.no_refork = False
+        if self.policy.fork_prefix and prefix and (rec.tokens == 0 or rec.ctx_tokens == 0):
+            # The slot holds none of this task's context: take the system prompt from a golden slot
+            # instead of prefilling (and storing) another copy of it.
+            await self._fork_prefix(rec, prefix)
+        need = self.estimate(rec, prompt_chars) + n_predict
         async with self.cond:
-            if rec.shared and (rec.refork is None or rec.prefix_key != rec.refork[0] or rec.shared > rec.refork[1]):
-                # A diverging request can replace shared cells with private ones.
-                await self._erase(rec)
-                self._set(rec, "dropped")
-            rec.tool = None
-            if self.policy.gate or solo:
-                if rec.first_pending:
-                    await self._wait_first_turn(rec, need)
+            if self.policy.gate:
                 await self._make_room(rec, need)
             if prefix and rec.state == "dropped" and rec.tokens == 0 and self._golden_of(rec) is not None:
                 # Its KV was given up while it waited, and the gate sized it without the prefix: fork it again.
                 await self._refork_locked(rec, prefix)
                 if not rec.shared:           # the fork failed: the request will prefill the prefix itself
-                    rec.refork = None
+                    rec.no_refork = True
                     if self.policy.gate:
                         await self._make_room(rec, need)
-            restore = rec.state == "offloaded" and rec.ctx_tokens <= need
+            offloaded = rec.state == "offloaded"
             self.decoding += 1
-            first = rec.first_pending
-            rec.first_pending = False
-            rec.first_booking = 0
-            self._set(rec, "active", tokens=max(rec.tokens, need))
-            if first:
-                self._log_backfill(rec, "dispatch", "first_turn", first_private=self._own_need(rec, need))
-            if restore:
+            self._set(rec, "active", tokens=need)
+            if offloaded:
                 await self._restore(rec, reason="on_demand")
             self.cond.notify_all()
 
-    async def after_generate(self, slot: int, res: Any) -> None:
+    async def after_generate(self, slot: int, prompt_chars: int, res: Any) -> None:
         rec = self.recs[slot]
-        if not res.ok:
-            # An interrupted stream can leave the server holding KV for this request.
-            await self._erase(rec)
         async with self.cond:
-            actual = res.prompt_n + res.cache_n + res.predicted_n
-            if res.ok and actual > rec.tokens:
-                self.events.emit("kv_reservation_shortfall", task_id=rec.task_id, slot=slot,
-                                 reserved=rec.tokens, actual=actual)
-                raise RuntimeError(f"slot {slot} used {actual} KV tokens with {rec.tokens} reserved")
             self.decoding -= 1
             if res.ok:
-                rec.ctx_tokens = actual
+                rec.ctx_tokens = res.prompt_n + res.cache_n + res.predicted_n
+                rec.ctx_chars = prompt_chars + len(res.text)
                 rec.max_ctx = max(rec.max_ctx, rec.ctx_tokens)
                 if res.prompt_n >= 256 and res.prompt_ms > 0:
                     self.prefill_s_per_token += 0.2 * (res.prompt_ms / 1000 / res.prompt_n - self.prefill_s_per_token)
                 rec.seq = next(self._seq)
                 self._set(rec, "ready", tokens=rec.ctx_tokens)
-            else:
+            else:   # the server may have dropped the slot; assume nothing is left
                 rec.ctx_tokens = 0
-                self._set(rec, "dropped")
+                rec.ctx_chars = 0
+                self._set(rec, "ready", tokens=0)
             self.cond.notify_all()
 
-    async def on_trim(self, slot: int, n_tokens: int) -> None:
-        """Selective KV deleted n_tokens from the slot in place."""
+    async def on_trim(self, slot: int, n_tokens: int, n_chars: int) -> None:
+        """Selective KV deleted n_tokens from the slot in place (and n_chars from the prompt)."""
         rec = self.recs[slot]
         async with self.cond:
             rec.ctx_tokens = max(0, rec.ctx_tokens - n_tokens)
+            rec.ctx_chars = max(0, rec.ctx_chars - n_chars)
             if rec.state in RESIDENT and rec.tokens:
                 self._set(rec, rec.state, tokens=max(0, rec.tokens - n_tokens))
             self.cond.notify_all()     # the freed room may let a waiting agent proceed
 
-    async def on_tool_start(self, slot: int, true_delay_s: float, *, tool: str | None = None) -> None:
+    async def on_tool_start(self, slot: int, true_delay_s: float) -> None:
         rec = self.recs[slot]
         async with self.cond:
             rec.gave_up = False
-            rec.tool = tool
             self._set(rec, "idle")
             self.cond.notify_all()     # agents waiting at the gate may now take this KV
         lc = self.policy.lifecycle
@@ -580,24 +410,12 @@ class KVManager:
                 t.cancel()
                 await asyncio.gather(t, return_exceptions=True)
         rec.timer = rec.restore = None
-        if rec.state == "active":
-            await self._erase(rec)
         async with self.cond:
             if rec.state == "active":
                 self.decoding -= 1
-                self._set(rec, "dropped")
             if rec.max_ctx and rec.profile:
                 self.peak_obs.setdefault(rec.profile, deque(maxlen=PEAK_WINDOW)).append(rec.max_ctx)
-            self._revoke_first(rec, "released")
-            if rec.borrowed:
-                rec.borrowed = False
-                self._log_backfill(rec, "settle", "released")
-            rec.first_pending = False
-            rec.tool = None
-            if self.solo_slot == slot:
-                self.solo_slot = None
-            rec.refork = None
-            rec.task_id, rec.peak, rec.ctx_tokens = None, 0, 0
+            rec.task_id, rec.peak, rec.ctx_tokens, rec.ctx_chars = None, 0, 0, 0
             if rec.slot in self.waiters:
                 self.waiters.remove(rec.slot)
             self._set(rec, "stale" if rec.tokens else "free")
@@ -605,52 +423,15 @@ class KVManager:
 
     # --- internals (callers hold self.cond) -------------------------------------------------
 
-    def _fits(self, rec: SlotRec, need: int) -> bool:
-        old = self.own(rec, rec.tokens)
-        # The server can still hold the old suffix until it starts the new request.
-        return self.resident() - old - rec.first_booking + max(old, self._own_need(rec, need)) <= self.limit
-
-    def _refuse_oversize(self, rec: SlotRec, need: int) -> None:
-        if self._never_fits(rec, need, self.limit):
-            self.stats.refused += 1
-            raise KVBudgetExceeded(f"slot {rec.slot} needs {need} tokens; the pool holds {self.limit} "
-                                   f"with {self.golden_tokens()} in golden slots")
-
-    async def _wait_first_turn(self, rec: SlotRec, need: int) -> None:
-        """Borrowed first turns wait behind continuations and do not displace live agents."""
-        self._refuse_oversize(rec, need)
-        if not self.waiters and self._fits(rec, need):
-            return
-        t0 = time.monotonic()
-        self._revoke_first(rec, "continuation_priority")
-        while self.waiters or not self._fits(rec, need):
-            if not self.waiters:
-                victim = self._pick_victim(rec)
-                if victim is not None and victim.state == "stale":
-                    await self._give_up(victim, "backfill_first")
-                    continue
-                golden = self._evictable_golden(rec)
-                if golden is not None:
-                    await self._evict_golden(golden)
-                    continue
-            await self.cond.wait()
-            self._refuse_oversize(rec, need)
-        self._record_gate_wait(rec, need, t0, reason="backfill_first")
-
-    def _record_gate_wait(self, rec: SlotRec, need: int, t0: float, *, reason: str = "gate") -> None:
-        wait = time.monotonic() - t0
-        self.stats.gate_waits += 1
-        self.stats.gate_wait_s += wait
-        self.events.emit("kv_wait", task_id=rec.task_id, slot=rec.slot, wait_s=round(wait, 4), need=need, reason=reason)
-
     async def _try_room(self, rec: SlotRec, need: int) -> bool:
         """Room for `need` tokens in `rec` right now, without waiting and without queue jumping:
         give up finished or idle agents' KV only (never another golden slot, never KV of agents
         queued at the gate). Used to prime a golden slot, which is an optimisation: if there is no
         room, the agent simply prefills its prompt in its own slot (callers hold self.cond)."""
+        limit = (1 - self.policy.margin) * self.pool
         if self.waiters:
             return False
-        while self.resident() - self.own(rec, rec.tokens) + self.own(rec, need) > self.limit:
+        while self.resident() - self.own(rec, rec.tokens) + self.own(rec, need) > limit:
             victim = self._pick_victim(rec)          # stale first, then idle (no waiters: checked above)
             if victim is None or victim.state not in ("stale", "idle"):
                 return False
@@ -658,8 +439,12 @@ class KVManager:
         return True
 
     async def _make_room(self, rec: SlotRec, need: int) -> None:
-        self._refuse_oversize(rec, need)
-        if self._fits(rec, need) and not self.waiters:
+        limit = (1 - self.policy.margin) * self.pool
+        if self._never_fits(rec, need, limit):
+            self.stats.refused += 1
+            raise KVBudgetExceeded(f"slot {rec.slot} needs {need} tokens; the pool holds {int(limit)} "
+                                   f"with {self.golden_tokens()} in golden slots")
+        if self.resident() - self.own(rec, rec.tokens) + self._own_need(rec, need) <= limit and not self.waiters:
             return
         t0 = time.monotonic()
         prev = rec.state
@@ -667,17 +452,15 @@ class KVManager:
         self._set(rec, "waiting")
         try:
             while True:
-                if self._never_fits(rec, need, self.limit):   # a golden slot appeared while we waited
+                if self._never_fits(rec, need, limit):   # a golden slot appeared while we waited
                     self._set(rec, "ready" if prev != "offloaded" or rec.tokens else prev)
-                    self._refuse_oversize(rec, need)
+                    self.stats.refused += 1
+                    raise KVBudgetExceeded(f"slot {rec.slot} needs {need} tokens; the pool holds {int(limit)} "
+                                           f"with {self.golden_tokens()} in golden slots")
                 head = self.waiters[0] == rec.slot
-                if head and self._fits(rec, need):
+                if head and self.resident() - self.own(rec, rec.tokens) + self._own_need(rec, need) <= limit:
                     break
                 if head:
-                    borrower = self._borrower()
-                    if borrower is not None and borrower.first_booking:
-                        self._revoke_first(borrower, "gate")
-                        continue
                     victim = self._pick_victim(rec)
                     if victim is not None:
                         await self._give_up(victim, "gate")
@@ -693,7 +476,10 @@ class KVManager:
                 self.cond.notify_all()       # the next waiter may now be at the head
         if rec.state == "waiting":
             self._set(rec, "ready" if prev != "offloaded" or rec.tokens else prev)
-        self._record_gate_wait(rec, need, t0)
+        wait = time.monotonic() - t0
+        self.stats.gate_waits += 1
+        self.stats.gate_wait_s += wait
+        self.events.emit("kv_wait", task_id=rec.task_id, slot=rec.slot, wait_s=round(wait, 4), need=need)
 
     async def _golden_slot(self, prefix: str) -> tuple[int, int] | None:
         """(golden slot, prefix tokens) for this system prompt, priming a golden slot on first use."""
@@ -703,66 +489,49 @@ class KVManager:
                 return self.golden[key]
             if not self.golden_free:
                 return None
-            ids = await self._tokenize(prefix, "prefix")
-            if ids is None:
-                self.stats.prime_skipped += 1
-                return None
-            need = len(ids) + 1
+            est = int(len(prefix) / CHARS_PER_TOKEN_ADD) + 2
             async with self.cond:
                 # The pool may be full (e.g. this golden slot was evicted earlier): make room through
                 # the gate like any request, giving up finished or idle agents' KV and golden slots
                 # nobody shares. A shared copy saves more than it costs. If it can never fit, skip
                 # sharing: the agent then prefills the prompt in its own slot.
-                g = self.golden_free[0]
+                g = self.golden_free.pop(0)
                 grec = self.recs[g]
+                self._priming.add(g)          # not a slot for tasks, not evictable, while it is primed
                 # Never evict another golden slot or wait to prime this one: two prompts would keep
                 # evicting each other (each re-prime is a full prefill), and a waiting primer would
                 # block the gate. Without room, skip sharing for this request.
-                if not await self._try_room(grec, need):
+                if not await self._try_room(grec, est):
+                    self._priming.discard(g)
+                    self._set(grec, "reserved")
+                    self.golden_free.append(g)
                     self.stats.prime_skipped += 1
                     return None
-                self.golden_free.pop(0)
-                self._priming.add(g)
                 grec.prefix_key = key
-                self._set(grec, "golden", tokens=need)
-            try:
-                res = await self.llm.generate(prefix, 1, [], g)
+                self._set(grec, "golden", tokens=est)              # counted while it is primed
+            res = await self.llm.generate(prefix, 1, [], g)
+            async with self.cond:
+                self._priming.discard(g)
+                if not res.ok:
+                    self.stats.fork_failures += 1
+                    self.recs[g].prefix_key = ""
+                    self._set(self.recs[g], "reserved")
+                    self.golden_free.append(g)
+                    self.cond.notify_all()
+                    return None
                 n = res.prompt_n + res.cache_n
-                if res.ok and n == len(ids) and res.predicted_n <= 1:
-                    async with self.cond:
-                        self._priming.discard(g)
-                        self._set(grec, "golden", tokens=n + res.predicted_n)
-                        self.golden[key] = (g, n)
-                        self.golden_ids[key] = ids
-                        self.cond.notify_all()
-                    return g, n
-            except (Exception, asyncio.CancelledError):
-                await self._discard_prime(grec)
-                raise
-            await self._discard_prime(grec)
-            self.stats.fork_failures += 1
-            return None
+                self._set(self.recs[g], "golden", tokens=n + res.predicted_n)
+                self.golden[key] = (g, n)
+                self.cond.notify_all()
+            return self.golden[key]
 
-    async def _discard_prime(self, rec: SlotRec) -> None:
-        await self._erase(rec)
-        async with self.cond:
-            self._priming.discard(rec.slot)
-            self._set(rec, "reserved")
-            self.golden_free.append(rec.slot)
-            self.cond.notify_all()
-
-    async def _fork_prefix(self, rec: SlotRec, prefix: str, ids: tuple[int, ...] | None = None) -> None:
+    async def _fork_prefix(self, rec: SlotRec, prefix: str) -> None:
         got = await self._golden_slot(prefix)
         if got is None:
             return
         g, n = got
         key = self.recs[g].prefix_key
-        if ids is not None:
-            n = self._shared_prefix(key, ids)
-        if not n:
-            return
-        if rec.shared and rec.prefix_key == key and rec.shared <= n:
-            rec.refork = key, n
+        if rec.shared and rec.prefix_key == key:
             return
         # The gate must not evict the golden slot until this fork is in the books, so the fork ends only
         # once the accounting below runs under the lock. Otherwise every slot holding the copied cells
@@ -776,12 +545,12 @@ class KVManager:
             async with self.cond:
                 self._forking[key] -= 1
                 forking = False
-                self._account_fork(rec, r, key, n)
+                self._account_fork(rec, r, key, n, prefix)
         finally:
             if forking:
                 self._forking[key] -= 1
 
-    async def _refork_locked(self, rec: SlotRec, prefix: str, shared: int | None = None) -> None:
+    async def _refork_locked(self, rec: SlotRec, prefix: str) -> None:
         """The slot's KV was given up while its request waited at the gate (callers hold self.cond): take
         the shared prefix again from the golden slot before the request goes out. Otherwise the request
         prefills the whole prompt, system prompt included, and the agent keeps its own copy of the prefix
@@ -792,44 +561,37 @@ class KVManager:
         if got is None or self.recs[got[0]].state != "golden":
             return
         g, n = got
-        if shared is not None:
-            n = shared
-        elif rec.refork is not None and rec.refork[0] == key:
-            n = rec.refork[1]
         r = await self.llm.slot_fork(rec.slot, g, n)
         self.events.emit("slot_op", task_id=rec.task_id, **r.to_dict())
         self.stats.slot_ops["fork"] = self.stats.slot_ops.get("fork", 0) + 1
-        self._account_fork(rec, r, key, n)
+        self._account_fork(rec, r, key, n, prefix)
 
-    def _account_fork(self, rec: SlotRec, r: Any, key: str, n: int) -> None:
+    def _account_fork(self, rec: SlotRec, r: Any, key: str, n: int, prefix: str) -> None:
         """Book a finished fork (callers hold self.cond)."""
         if r.ok:
             self.stats.forks += 1
             self.stats.forked_tokens += n
             if key in self.golden:
-                self.family_prefix[rec.family] = min(n, self.family_prefix.get(rec.family, n))
+                self.family_prefix[rec.family] = n
                 self.golden_family[key] = rec.family
                 rec.shared, rec.prefix_key = n, key
-                rec.refork = key, n
             else:   # the golden slot is gone (safety net; the gate no longer evicts it mid-fork)
                 rec.shared, rec.prefix_key = 0, ""
             # whatever the slot held before is gone; it now holds exactly the shared prefix
             self._set(rec, rec.state if rec.state in RESIDENT else "ready", tokens=n)
             if rec.ctx_tokens == 0:
-                rec.ctx_tokens = n
+                rec.ctx_tokens, rec.ctx_chars = n, len(prefix)
         else:
             self.stats.fork_failures += 1
         self.cond.notify_all()
 
     def _pick_victim(self, asker: SlotRec) -> SlotRec | None:
-        """Reclaim stale KV, then an idle borrower's KV, then other idle or queued KV."""
+        """Finished agents' KV first, then idle agents' (cheapest to give up first, most recently
+        placed on ties), then KV of agents queued behind the asker at the gate."""
         cands = [r for r in self.recs.values() if r is not asker and r.tokens > 0]
         stale = [r for r in cands if r.state == "stale"]
         if stale:
             return max(stale, key=lambda r: r.seq)
-        borrower = self._borrower() if self.policy.backfill != "off" else None
-        if borrower in cands and borrower.state in ("idle", "waiting") and self.own(borrower, borrower.tokens):
-            return borrower
         idle = [r for r in cands if r.state == "idle"]
         if idle:
             return min(idle, key=lambda r: (self.give_up_cost(r.tokens), -r.seq))
@@ -839,14 +601,13 @@ class KVManager:
     async def _give_up(self, rec: SlotRec, reason: str) -> None:
         if rec.tokens == 0 or rec.state not in ("idle", "waiting", "stale", "ready"):
             return
-        reclaimed = self.own(rec, rec.tokens)
         if rec.state == "stale":
-            await self._erase(rec)
+            await self._slot_op("erase", rec)
             self._set(rec, "free")
             kind = "stale"
         elif self.policy.give_up == "offload" and rec.state == "idle":
             r = await self._slot_op("save", rec)
-            await self._erase(rec)
+            await self._slot_op("erase", rec)
             if r.ok:
                 self._set(rec, "offloaded")
                 kind = "offload"
@@ -854,24 +615,15 @@ class KVManager:
                 self._set(rec, "dropped")
                 kind = "drop"
         else:
-            await self._erase(rec)
+            await self._slot_op("erase", rec)
             self._set(rec, "dropped")
             kind = "drop"
         rec.gave_up = True
         key = f"{reason}:{kind}"
         self.stats.give_ups[key] = self.stats.give_ups.get(key, 0) + 1
-        if rec.borrowed and kind == "drop":
-            self._log_backfill(rec, "evict", reason, reclaimed=reclaimed)
-
-    async def _erase(self, rec: SlotRec) -> None:
-        result = await self._slot_op("erase", rec)
-        if not result.ok:
-            raise RuntimeError(f"slot {rec.slot} erase failed: {result.error}")
 
     async def _restore(self, rec: SlotRec, reason: str) -> bool:
         r = await self._slot_op("restore", rec)
-        if not r.ok:
-            await self._erase(rec)
         if reason == "prefetch" and r.ok:
             self.stats.restores_prefetched += 1
         return r.ok
@@ -884,14 +636,8 @@ class KVManager:
             if self.resident() + rec.ctx_tokens > (1 - self.policy.margin) * self.pool:
                 return
             self._set(rec, "ready", tokens=rec.ctx_tokens)
-            try:
-                if not await self._restore(rec, "prefetch"):
-                    self._set(rec, "dropped")
-            except asyncio.CancelledError:
-                await self._erase(rec)
+            if not await self._restore(rec, "prefetch"):
                 self._set(rec, "dropped")
-                self.cond.notify_all()
-                raise
             self.cond.notify_all()
 
     async def _slot_op(self, op: str, rec: SlotRec) -> Any:
@@ -944,6 +690,5 @@ class KVManager:
                 "slot_op_failures": s.slot_op_failures, "slot_op_ms": round(s.slot_op_ms, 1),
                 "restores_prefetched": s.restores_prefetched, "peak_resident_tokens": s.peak_resident,
                 "forks": s.forks, "fork_failures": s.fork_failures, "forked_tokens": s.forked_tokens, "refused": s.refused, "prime_skipped": s.prime_skipped,
-                "backfill": s.backfill,
                 "golden_slots": {k: v[0] for k, v in self.golden.items()},
                 "pool_tokens": self.pool, "policy": self.policy.__dict__}

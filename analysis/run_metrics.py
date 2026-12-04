@@ -104,7 +104,6 @@ def managed_kv(events: list[dict[str, Any]], t0: float, t1: float, actual: bool 
             ends[e["task_id"]].append((e.get("prompt_n") or 0) + (e.get("cache_n") or 0) + (e.get("predicted_n") or 0))
     ends_it = {k: iter(v) for k, v in ends.items()}
     slots: dict[int, tuple[str, int, int]] = {}
-    bookings: dict[int, int] = {}
     series: dict[str, list[tuple[float, float]]] = {k: [] for k in ("resident", "golden", "inflight", "stale")}
     tok_s = {"idle": 0.0, "all": 0.0}
     last, mismatch = None, 0
@@ -131,9 +130,6 @@ def managed_kv(events: list[dict[str, Any]], t0: float, t1: float, actual: bool 
                 tokens = end
         slots[e["slot"]] = (e["to"], tokens, e.get("shared", 0))
         resident = sum(own(*v) for v in slots.values() if v[0] in RESIDENT)
-        if not actual:
-            bookings[e["slot"]] = e.get("first_booking", 0)
-            resident += sum(bookings.values())
         if not actual and "resident" in e and resident != e["resident"]:
             mismatch += 1
         series["resident"].append((e["t"], resident))

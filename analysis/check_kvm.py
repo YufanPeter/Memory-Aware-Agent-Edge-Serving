@@ -1,8 +1,9 @@
 """Check a KV-managed run against the server: was the manager's accounting safe?
 
-For every request the manager books capacity (kv_state -> active) and compares it with the
-server's reported size (kv_state active -> ready, or kv_reservation_shortfall when the
-run detects an underbooking). Old runs booked capacity using character estimates.
+For every request the manager reserves an *estimate* of the slot's size after the request
+(kv_state -> active) and later records the *actual* size the server reported
+(kv_state active -> ready, prompt_n + cache_n + predicted_n). The gate is only safe if estimates
+are not below actual sizes, so this reports how often and by how much they fall short.
 It also counts what the server did on its own: idle-slot purges ("purging slot") and context
 overflows, both of which a working manager should prevent.
 
@@ -23,11 +24,6 @@ def check(run: Path) -> dict[str, Any]:
     states: dict[str, int] = {}
     with open(run / "events.jsonl", encoding="utf-8") as f:
         for line in f:
-            if '"kv_reservation_shortfall"' in line:
-                e = json.loads(line)
-                pairs.append((e["reserved"], e["actual"]))
-                pending.pop(e["slot"], None)
-                continue
             if '"kv_state"' not in line:
                 continue
             e = json.loads(line)

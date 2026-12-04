@@ -74,27 +74,6 @@ each), builds bursty test workloads at 50 / 80 / 110% of the base's capacity, ru
 and fixed K=3 on them (3 rounds), and writes the reports to `results/p3_cap16k/tune.json` and
 `results/p3_main16k/main.json`.
 
-## Run the KV backfill experiment
-
-The three arms use `base_fork`, `base_fork_backfill`, and `base_fork_backfill_reserved` with
-the same selective KV configuration. Both backfill policies can admit one extra FIFO task
-when its first turn fits. The reserved policy also accounts for the next turn of each agent
-waiting on a tool.
-
-```bash
-uv run python -m scripts.kv_backfill_experiment --dry-run
-uv run python -m scripts.kv_backfill_experiment
-uv run python -m analysis.kv_backfill
-```
-
-The runner does a GPU smoke test, selects a shared rho on dev, then runs the paired 80%, 110%,
-and saturated workloads. Budget about 7–8 GPU hours on an A10G. Use `--stage smoke`, `--stage dev`,
-or `--stage formal` to invoke a stage separately. Completed runs, the frozen workloads, and the
-paired report are saved under `results/kv_backfill/`.
-
-Section 5 of the [Phase 2 experiment notes](docs/phase2_ideas.md) includes the full smoke, dev, and formal
-run tables, the paired acceptance results, and the tool-resume ablation.
-
 ## Scenario
 
 | profile | what | context | output |

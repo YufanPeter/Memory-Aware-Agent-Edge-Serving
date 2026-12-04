@@ -12,8 +12,6 @@ Baselines:
 The base (KV-budget admission, never overflow the pool):
   base           admission (overcommit rho) + pre-request gate + pressure-gated drop at tool calls
   base_fork      base + one shared copy of each system prompt via the patched server's fork action
-  base_fork_backfill           base_fork + one extra admission when its first turn fits
-  base_fork_backfill_reserved  also account for the next turns of agents waiting on tools
 Selective KV is orthogonal to the policy: runner --selective kv|text (edgeserve/kvtrim.py).
 
 Decomposition and references:
@@ -37,15 +35,13 @@ class Policy:
     give_up: str = "drop"          # drop | offload: what releasing an idle agent's KV means
     ttl_s: float = 1.0             # fixed_ttl only
     pressure: float = 0.85         # occupancy share of the pool above which memory is "under pressure"
-    margin: float = 0.03           # pool share the gate keeps free as headroom
+    margin: float = 0.03           # pool share the gate keeps free (token estimates are approximate)
     prefetch: bool = True          # restore offloaded KV as soon as the tool returns
     fork_prefix: bool = False      # share the system prefix through the patched server
     pin: bool = True               # worker k uses slot k
-    backfill: str = "off"          # off | resident | reserved
 
 
 _BASE = Policy("base", admission=True, overcommit=1.5, lifecycle="pressure")
-_BASE_FORK = replace(_BASE, name="base_fork", fork_prefix=True)
 
 POLICIES: dict[str, Policy] = {p.name: p for p in [
     Policy("fixed_k", managed=False),
@@ -53,9 +49,7 @@ POLICIES: dict[str, Policy] = {p.name: p for p in [
     Policy("llamacpp", managed=False, pin=False),
     Policy("always_offload", admission=True, overcommit=1.5, lifecycle="always", give_up="offload"),
     _BASE,
-    _BASE_FORK,
-    replace(_BASE_FORK, name="base_fork_backfill", backfill="resident"),
-    replace(_BASE_FORK, name="base_fork_backfill_reserved", backfill="reserved"),
+    replace(_BASE, name="base_fork", fork_prefix=True),
     Policy("admit_only", admission=True, overcommit=1.0, lifecycle="retain"),
     Policy("ttl_fixed_k", lifecycle="pressure"),
     replace(_BASE, name="base_oracle", lifecycle="oracle"),

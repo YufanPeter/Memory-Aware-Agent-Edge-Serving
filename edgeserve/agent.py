@@ -39,16 +39,6 @@ def parse_action(text: str) -> tuple[str, str] | None:
     return None
 
 
-def react_prompt(item: HotpotItem, profile: Profile) -> Prompt:
-    """The same first turn used for admission sizing and generation."""
-    p = Prompt()
-    system = react_system(profile.few_shot, profile.explain_tokens > 0)
-    p.add("shared_prefix", CHATML["system"].format(content=system) + CHATML["user_open"] + "Question: ")
-    p.add("question", item.question)
-    p.add("control", CHATML["user_close_assistant_open"] + "Thought 1:")
-    return p
-
-
 @dataclass
 class StepRecord:
     step: int
@@ -93,21 +83,20 @@ class Agent:
 
     async def _generate(self, trace: TaskTrace, prompt: Prompt, step: int, kind: str,
                         n_predict: int, stop: list[str], ignore_eos: bool = False) -> tuple[LLMResult, StepRecord]:
-        text = prompt.text
         self.events.emit("req_start", task_id=trace.task_id, step=step, kind=kind, slot=trace.slot,
-                         prompt_chars=len(text))
+                         prompt_chars=len(prompt.text))
         if self.kvm is not None:   # may wait for room in the KV pool, restore offloaded KV, or fork the prefix
             prefix = prompt.segments[0][1] if prompt.segments and prompt.segments[0][0] == "shared_prefix" else None
             try:
-                await self.kvm.before_generate(trace.slot, text, n_predict, prefix)
+                await self.kvm.before_generate(trace.slot, len(prompt.text), n_predict, prefix)
             except KVBudgetExceeded as e:
                 # This request can never fit next to the golden slots: fail this task only (as a
                 # context overflow) instead of blocking the agents queued behind it.
                 res = LLMResult(ok=False, error=f"context exceeds the KV budget: {e}", slot=trace.slot)
                 return self._record(trace, step, kind, res)
-        res = await self.llm.generate(text, n_predict, stop, trace.slot, ignore_eos)
+        res = await self.llm.generate(prompt.text, n_predict, stop, trace.slot, ignore_eos)
         if self.kvm is not None:
-            await self.kvm.after_generate(trace.slot, res)
+            await self.kvm.after_generate(trace.slot, len(prompt.text), res)
         return self._record(trace, step, kind, res)
 
     def _record(self, trace: TaskTrace, step: int, kind: str, res: LLMResult) -> tuple[LLMResult, StepRecord]:
@@ -133,7 +122,7 @@ class Agent:
         rec.trim = asdict(r)
         self.events.emit("trim", task_id=trace.task_id, step=rec.step, slot=trace.slot, **rec.trim)
         if self.kvm is not None and r.tokens:
-            await self.kvm.on_trim(trace.slot, r.tokens)
+            await self.kvm.on_trim(trace.slot, r.tokens, r.chars)
 
     async def run(self, task_id: str, item: HotpotItem, profile: Profile, slot: int = -1) -> TaskTrace:
         trace = TaskTrace(task_id=task_id, qid=item.id, profile=profile.name, qtype=item.qtype, slot=slot)
@@ -176,7 +165,11 @@ class Agent:
 
     async def _run_react(self, trace: TaskTrace, item: HotpotItem, tools: ToolBox, profile: Profile) -> None:
         delays = DelaySampler(profile.delay, profile.per_tool_delay, self.delay_scale)
-        p = react_prompt(item, profile)
+        p = Prompt()
+        system = react_system(profile.few_shot, profile.explain_tokens > 0)
+        p.add("shared_prefix", CHATML["system"].format(content=system) + CHATML["user_open"] + "Question: ")
+        p.add("question", item.question)
+        p.add("control", CHATML["user_close_assistant_open"] + "Thought 1:")
         trace.segments = p.segments
         parse_errors = 0
         n = 0
@@ -212,7 +205,7 @@ class Agent:
                 if self.kvm is not None:
                     await trim_task
             if self.kvm is not None:   # the true delay is used only by the clairvoyant reference policy
-                await self.kvm.on_tool_start(trace.slot, rec.tool_delay_s, tool=rec.action)
+                await self.kvm.on_tool_start(trace.slot, rec.tool_delay_s)
             # The tool's own compute (BM25, fuzzy title match) runs in a thread, overlapped with
             # the seeded delay: it does not block other agents, and the idle gap is
             # max(delay, compute) instead of delay + compute.
