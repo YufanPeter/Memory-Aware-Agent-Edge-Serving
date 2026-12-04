@@ -64,12 +64,11 @@ text deletion (deleted tokens are not logged), where it is an estimate cross-che
   its own best rho. Single runs vary 10–15%: claims need repeats and the rule fixed in advance (clear = gap >
   2 x the larger sd). A longer-retrieval scenario was rejected by offline replay.
 - **Step 3 results, 16k + 70% long, all on the same final code** (§4.7):
-  - Capacity (dev 200, t=0, 2 runs, `configs/sweeps/p3_cap16k.yaml`): base rho 1.75 goodput 27.9 +- 0.4
-    (53.5 tasks/min), kv rho 1.5 30.7 +- 0.6 (59.6): **+10.2% goodput, clear**, +11.5% throughput, paired
-    dF1 -0.002. The earlier +26% (and +11% under the old pressure rule) came from code before the smoke-check
-    fixes, which made the base faster; they are no longer the claim. Added kv rho 1.75: 33.7 +- 0.5 (64.2), i.e.
-    +20.8% over the base at the same rho 1.75 (clear). The base re-checked at rho 2.0 on the final code: 25.3 +- 1.7,
-    below 1.75, so 1.75 stays its best and +20.8% is the peak-goodput claim. No more runs for the report.
+  - Capacity (dev 200, t=0, `configs/sweeps/p3_cap16k.yaml`; 5 runs for base 1.75 / kv 1.5 / kv 1.75 after the
+    2026-12-04 top-up, 2 for the rest): base rho 1.75 goodput 27.8 +- 0.5 (53.7 tasks/min), kv rho 1.5 31.6 +- 1.2
+    (60.4): **+13.6%, clear**; kv rho 1.75 33.6 +- 0.7 (63.7): **+20.7% at the same rho, clear** (the peak-goodput
+    claim; base rho 2.0 25.3 +- 1.7 is below its 1.75). Paired dF1 +0.005 / +0.011, 0 failures. The earlier +26%
+    came from code before the smoke-check fixes; +10.2% was the 2-run value. No more runs for the report.
   - Text deletion + re-prefill control (same file, rho 1.5 / 1.75 for both mechanisms): best vs best kv 33.7 vs text
     33.2, **goodput tie** (+1.4%, bar 1.1). kv is faster per request in all 4 run pairs (TPOT p50 -12-18%, TTFT p95
     -22-26%, prefill tokens -14-16%) although it deletes 22% fewer chars (spans off token boundaries are skipped).

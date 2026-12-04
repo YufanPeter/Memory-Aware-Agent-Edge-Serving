@@ -17,12 +17,23 @@
 # base gets the same treatment (user's go-ahead, 2026-11-25): base rho 2.0, 2 runs. Rule fixed in advance: the
 # base's best of {1.75, 2.0} vs kv 33.7, clear when the gap exceeds 2 x the larger sd. Last run for the report:
 # no rho 2.25 even if 2.0 is best (grid edge -> limitation), and the main experiment is not rerun.
+# Top-up (user's go-ahead, 2026-12-04, after Phase 1 feedback that single runs and variability missing from the
+# report cost points): 3 more runs each of base rho 1.75 and kv rho 1.5 (5 runs each; sd from 2 runs is not
+# reliable). Same code (branch yufan = tag p3-results in edgeserve/, tests/, scripts/), setting and server binary.
+# Rules fixed in advance (gap > 2 x the larger sd = clear): (a) kv 1.5 vs base 1.75, 5 vs 5 (the +10.2% claim);
+# (b) kv 1.75 vs base 1.75 (the +20.8% claim), kv 1.75 = 2 runs here + 3 flag-off runs in results/p3_stepcap16k
+# (same core code, drift check passed); quality: paired dF1 within +-0.03. Drift check: new vs old runs per point.
+# Whatever the result is reported as is. Stop rule: these 6 runs only.
+# Result (2026-12-04): base 1.75 27.80 +- 0.52 (n=5), kv 1.5 31.58 +- 1.19 (n=5), kv 1.75 33.55 +- 0.66 (n=5).
+# (a) kv 1.5 vs base 1.75 +13.6% (gap 3.78, bar 2.38) CLEAR, dF1 +0.005; (b) kv 1.75 vs base 1.75 +20.7% (gap 5.75,
+# bar 1.33) CLEAR, dF1 +0.011. 0 failures. Drift: base old 27.89 vs new 27.74; kv 1.5 old 30.73 vs new 32.14 +- 1.21
+# (same code: run-to-run variation, about 1 sd). The +10.2% (2 runs each) is replaced by +13.6% (5 runs each).
 name: p3_cap16k
 defaults: {ctx: 16384, parallel: 64, workload: workloads/p3_long_dev200.json, delay_scale: 1.0, k: 8, reps: 2,
            llama_server: ~/llama.cpp/build/bin/llama-server, sel_scorer: bm25, sel_keep: 0.3, sel_keep_last: 0}
 points:
-  - {name: base_r1.75, policy: base_fork, overcommit: 1.75}
-  - {name: kv_r1.5, policy: base_fork, overcommit: 1.5, selective: kv}
+  - {name: base_r1.75, policy: base_fork, overcommit: 1.75, reps: 5}
+  - {name: kv_r1.5, policy: base_fork, overcommit: 1.5, selective: kv, reps: 5}
   - {name: text_r1.5, policy: base_fork, overcommit: 1.5, selective: text}
   - {name: text_r1.75, policy: base_fork, overcommit: 1.75, selective: text}
   - {name: kv_r1.75, policy: base_fork, overcommit: 1.75, selective: kv}
