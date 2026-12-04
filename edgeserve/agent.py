@@ -99,7 +99,7 @@ class Agent:
         if self.kvm is not None:   # may wait for room in the KV pool, restore offloaded KV, or fork the prefix
             prefix = prompt.segments[0][1] if prompt.segments and prompt.segments[0][0] == "shared_prefix" else None
             try:
-                await self.kvm.before_generate(trace.slot, len(text), n_predict, prefix, prompt=text)
+                await self.kvm.before_generate(trace.slot, text, n_predict, prefix)
             except KVBudgetExceeded as e:
                 # This request can never fit next to the golden slots: fail this task only (as a
                 # context overflow) instead of blocking the agents queued behind it.
@@ -107,7 +107,7 @@ class Agent:
                 return self._record(trace, step, kind, res)
         res = await self.llm.generate(text, n_predict, stop, trace.slot, ignore_eos)
         if self.kvm is not None:
-            await self.kvm.after_generate(trace.slot, len(text), res)
+            await self.kvm.after_generate(trace.slot, res)
         return self._record(trace, step, kind, res)
 
     def _record(self, trace: TaskTrace, step: int, kind: str, res: LLMResult) -> tuple[LLMResult, StepRecord]:
@@ -133,7 +133,7 @@ class Agent:
         rec.trim = asdict(r)
         self.events.emit("trim", task_id=trace.task_id, step=rec.step, slot=trace.slot, **rec.trim)
         if self.kvm is not None and r.tokens:
-            await self.kvm.on_trim(trace.slot, r.tokens, r.chars)
+            await self.kvm.on_trim(trace.slot, r.tokens)
 
     async def run(self, task_id: str, item: HotpotItem, profile: Profile, slot: int = -1) -> TaskTrace:
         trace = TaskTrace(task_id=task_id, qid=item.id, profile=profile.name, qtype=item.qtype, slot=slot)

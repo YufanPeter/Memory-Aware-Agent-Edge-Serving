@@ -37,7 +37,7 @@ class Policy:
     give_up: str = "drop"          # drop | offload: what releasing an idle agent's KV means
     ttl_s: float = 1.0             # fixed_ttl only
     pressure: float = 0.85         # occupancy share of the pool above which memory is "under pressure"
-    margin: float = 0.03           # pool share the gate keeps free (token estimates are approximate)
+    margin: float = 0.03           # pool share the gate keeps free as headroom
     prefetch: bool = True          # restore offloaded KV as soon as the tool returns
     fork_prefix: bool = False      # share the system prefix through the patched server
     pin: bool = True               # worker k uses slot k

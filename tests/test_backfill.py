@@ -23,10 +23,10 @@ async def manager(mode: str, peak: int) -> KVManager:
 
 
 async def generate(kvm: KVManager, slot: int) -> None:
-    await kvm.before_generate(slot, len(TURN.prompt), TURN.n_predict, PREFIX, prompt=TURN.prompt)
+    await kvm.before_generate(slot, TURN.prompt, TURN.n_predict, PREFIX)
     response = await kvm.llm.generate(TURN.prompt, TURN.n_predict, [], slot)
     assert response.ok
-    await kvm.after_generate(slot, len(TURN.prompt), response)
+    await kvm.after_generate(slot, response)
 
 
 @pytest.mark.parametrize("reserve", [False, True])
@@ -71,12 +71,12 @@ async def test_overrun_revokes_booking_and_continuations_run_first():
 
     async def resume(slot):
         await kvm.on_tool_end(slot)
-        await kvm.before_generate(slot, len(TURN.prompt), 1825, PREFIX, prompt=TURN.prompt)
+        await kvm.before_generate(slot, TURN.prompt, 1825, PREFIX)
         order.append(slot)
         if slot == old[0]:
             await release_first.wait()
         response = await kvm.llm.generate(TURN.prompt, 1825, [], slot)
-        await kvm.after_generate(slot, len(TURN.prompt), response)
+        await kvm.after_generate(slot, response)
 
     one, two = [asyncio.create_task(resume(slot)) for slot in old]
     await asyncio.sleep(0)

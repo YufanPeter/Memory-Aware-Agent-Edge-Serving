@@ -6,7 +6,7 @@ import pytest
 
 from edgeserve.agent import Agent
 from edgeserve.events import EventLog
-from edgeserve.kvm import KVManager
+from edgeserve.kvm import KVBudgetExceeded, KVManager
 from edgeserve.llm import MockLLM
 from edgeserve.policies import get_policy
 from edgeserve.profiles import Profile
@@ -144,9 +144,9 @@ async def test_solo_gate_uses_the_full_budget_with_an_existing_golden_slot():
     prefix = "system. " * 50
     initial_prompt = prefix + "Short question. "
     short = await kvm.admit("short", "react_short")
-    await kvm.before_generate(short, len(initial_prompt), 1, prefix, prompt=initial_prompt)
+    await kvm.before_generate(short, initial_prompt, 1, prefix)
     res = await llm.generate(initial_prompt, 1, [], short)
-    await kvm.after_generate(short, len(initial_prompt), res)
+    await kvm.after_generate(short, res)
     await kvm.release(short)
     assert kvm.recs[short].shared and kvm.golden
 
@@ -154,13 +154,129 @@ async def test_solo_gate_uses_the_full_budget_with_an_existing_golden_slot():
     assert long == short
     # Exact tokenization fits at the gate limit; the character estimate would overshoot it.
     prompt = prefix + "word" * (kvm.limit - 1 - llm.tokens(prefix))
-    await asyncio.wait_for(kvm.before_generate(long, len(prompt), 1, prefix, prompt=prompt), timeout=1)
+    await asyncio.wait_for(kvm.before_generate(long, prompt, 1, prefix), timeout=1)
     assert kvm.resident() == kvm.limit and not kvm.recs[long].shared and not kvm.golden
     res = await llm.generate(prompt, 1, [], long)
     assert res.ok
-    await kvm.after_generate(long, len(prompt), res)
+    await kvm.after_generate(long, res)
     await kvm.release(long)
     assert kvm.resident() == llm.resident_tokens()
+
+
+async def test_gate_reserves_concurrent_turns_before_dispatch():
+    pool = 8192
+    llm = MockLLM(lambda _: "done", pool_tokens=pool)
+    kvm = KVManager(llm, EventLog(), get_policy("base"), pool, 2)
+    first = await kvm.admit("first", "react_short")
+    second = await kvm.admit("second", "react_short")
+    prompt = "word" * 4100
+    await kvm.before_generate(first, prompt, 1)
+    pending = asyncio.create_task(kvm.before_generate(second, prompt, 1))
+    await asyncio.sleep(0)
+    assert list(kvm.waiters) == [second]
+    assert kvm.resident() == 4101
+    res = await llm.generate(prompt, 1, [], first)
+    assert res.ok
+    await kvm.after_generate(first, res)
+    await kvm.release(first)
+    await asyncio.wait_for(pending, 1)
+    res = await llm.generate(prompt, 1, [], second)
+    assert res.ok
+    await kvm.after_generate(second, res)
+    await kvm.release(second)
+    assert not llm.overflows and not llm.purges
+
+
+async def test_shorter_turn_keeps_old_kv_booked_until_server_updates_it():
+    pool = 8192
+    llm = MockLLM(lambda _: "done", pool_tokens=pool)
+    kvm = KVManager(llm, EventLog(), get_policy("base"), pool, 2)
+    first = await kvm.admit("first", "react_short")
+    second = await kvm.admit("second", "react_short")
+    long_prompt = "word" * 6000
+    await kvm.before_generate(first, long_prompt, 1)
+    await kvm.after_generate(first, await llm.generate(long_prompt, 1, [], first))
+
+    shorter = "word" * 1000
+    await kvm.before_generate(first, shorter, 1)
+    pending = asyncio.create_task(kvm.before_generate(second, "word" * 2500, 1))
+    await asyncio.sleep(0)
+    assert list(kvm.waiters) == [second] and kvm.resident() == 6001
+    await kvm.after_generate(first, await llm.generate(shorter, 1, [], first))
+    await asyncio.wait_for(pending, 1)
+    await kvm.release(first)
+    await kvm.release(second)
+
+
+async def test_dense_prompt_and_prefix_are_checked_before_generation(monkeypatch):
+    pool = 8192
+    llm = MockLLM(lambda _: "done", pool_tokens=pool)
+    kvm = KVManager(llm, EventLog(), get_policy("base_fork"), pool, 4)
+    dense = "0,1,2,3,4,5,6,7,8,9," * 402
+
+    async def tokenize(text):
+        return tuple(map(ord, text))
+
+    monkeypatch.setattr(llm, "prompt_token_ids", tokenize)
+    slot = await kvm.admit("dense", "react_short")
+    with pytest.raises(KVBudgetExceeded, match="needs 8041 tokens"):
+        await kvm.before_generate(slot, dense, 1, dense)
+    assert not llm.calls and not kvm.golden and kvm.resident() == 0
+    await kvm.release(slot)
+
+
+async def test_fork_only_shares_tokens_that_match_at_the_prompt_boundary(monkeypatch):
+    pool = 8192
+    llm = MockLLM(lambda _: "done", pool_tokens=pool)
+    kvm = KVManager(llm, EventLog(), get_policy("base_fork"), pool, 4)
+    prefix = "sys " * 100
+    prompt = prefix + "Question"
+    tokenize = llm.prompt_token_ids
+
+    async def tokenize_with_boundary(text):
+        ids = await tokenize(text)
+        return ids[:-1] + (ids[-1] + 1,) if text == prefix else ids
+
+    monkeypatch.setattr(llm, "prompt_token_ids", tokenize_with_boundary)
+    slot = await kvm.admit("question", "react_short")
+    await kvm.before_generate(slot, prompt, 1, prefix)
+    shared = llm.tokens(prefix) - 1
+    assert kvm.recs[slot].shared == shared
+    assert kvm.resident() == llm.tokens(prefix) + 1 + llm.tokens(prompt) + 1 - shared
+    res = await llm.generate(prompt, 1, [], slot)
+    await kvm.after_generate(slot, res)
+    await kvm.release(slot)
+    assert kvm.resident() == llm.resident_tokens()
+
+
+async def test_cancelled_turn_keeps_reservation_until_server_erases_it(monkeypatch):
+    pool = 8192
+    llm = MockLLM(lambda _: "done", pool_tokens=pool)
+    kvm = KVManager(llm, EventLog(), get_policy("base"), pool, 2)
+    first = await kvm.admit("first", "react_short")
+    second = await kvm.admit("second", "react_short")
+    prompt = "word" * 4100
+    await kvm.before_generate(first, prompt, 1)
+    await llm.generate(prompt, 1, [], first)
+
+    started = asyncio.Event()
+    confirm = asyncio.Event()
+    erase = llm.slot_erase
+
+    async def delayed_erase(slot):
+        started.set()
+        await confirm.wait()
+        return await erase(slot)
+
+    monkeypatch.setattr(llm, "slot_erase", delayed_erase)
+    pending = asyncio.create_task(kvm.before_generate(second, prompt, 1))
+    cleanup = asyncio.create_task(kvm.release(first))
+    await asyncio.wait_for(started.wait(), 1)
+    assert not pending.done() and kvm.resident() == 4101
+    confirm.set()
+    await asyncio.wait_for(asyncio.gather(cleanup, pending), 1)
+    assert first not in llm.slots
+    await kvm.release(second)
 
 
 async def test_offload_restores_the_cache(corpus, item):
@@ -387,7 +503,7 @@ async def test_an_agent_dropped_at_the_gate_takes_the_shared_prefix_again(corpus
     kvm = KVManager(llm, EventLog(), get_policy("base_fork"), pool, 8)
     prefix = "<|im_start|>system\n" + "Solve the task step by step. " * 40
     a = kvm.recs[await kvm.admit("a", "react_long")]
-    await kvm.before_generate(a.slot, len(prefix) + 200, 16, prefix)
+    await kvm.before_generate(a.slot, prefix + "word" * 50, 16, prefix)
     assert a.shared and a.state == "active"
     async with kvm.cond:                       # what the gate does to a waiting victim
         kvm.decoding -= 1
