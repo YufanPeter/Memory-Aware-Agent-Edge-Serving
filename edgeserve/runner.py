@@ -33,12 +33,12 @@ from typing import Any
 import httpx
 import psutil
 
-from edgeserve.agent import Agent, TaskTrace
+from edgeserve.agent import Agent, TaskTrace, react_prompt
 from edgeserve.corpus import Corpus
 from edgeserve.data import load_split
 from edgeserve.eval import exact_match, f1_score, sf_recall
 from edgeserve.events import EventLog
-from edgeserve.kvm import N_GOLDEN, KVManager
+from edgeserve.kvm import N_GOLDEN, TOOL_GROWTH, FirstTurn, KVManager
 from edgeserve.kvtrim import SelectiveKV
 from edgeserve.llm import LlamaServerClient, MockLLM
 from edgeserve.policies import get_policy
@@ -247,13 +247,18 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         slot = k if pin else -1
         while (entry := await queue.get()) is not None:
             t, t_arrive = entry
+            item = items[t["qid"]]
+            profile = profiles[t["profile"]]
             if kvm is not None:   # under KV admission the manager picks the slot (prefix reuse)
-                slot = await kvm.admit(t["task_id"], t["profile"], None if policy.admission else slot)
+                first = None
+                if policy.backfill != "off" and profile.name in TOOL_GROWTH and profile.mode == "react":
+                    p = react_prompt(item, profile)
+                    first = FirstTurn(p.text, p.segments[0][1], profile.n_predict)
+                slot = await kvm.admit(t["task_id"], profile.name, None if policy.admission else slot, first=first)
             t_admit = time.monotonic()
             events.emit("task_admit", task_id=t["task_id"], worker=k, slot=slot)
-            item = items[t["qid"]]
             try:
-                trace = await asyncio.wait_for(agent.run(t["task_id"], item, profiles[t["profile"]], slot),
+                trace = await asyncio.wait_for(agent.run(t["task_id"], item, profile, slot),
                                                args.task_timeout)
             except asyncio.TimeoutError:
                 trace = TaskTrace(t["task_id"], item.id, t["profile"], item.qtype, slot, status="timeout")

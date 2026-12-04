@@ -24,6 +24,8 @@ Phase 2 keys (passed to the runner; see edgeserve/policies.py):
     sel_keep_last: 1
     sel_trigger: always    # always | pressure (trim only under memory pressure; managed policies)
     llama_server: <path>  # e.g. the patched build for the fork policy (default: $LLAMA_SERVER)
+    model: <path>         # override the server's MODEL
+    private_slots: true   # use a run-local slot path instead of clearing /dev/shm/slots
 The runner gets --pool-tokens = ctx for every managed policy.
 Results: results/<name>/<point>/rep<i>/ (runner outputs + server_cmd.txt + server.log).
 """
@@ -91,14 +93,19 @@ def run_point(name: str, p: dict[str, Any], rep: int, out: Path, dry: bool) -> N
             runner += [f"--{key.replace('_', '-')}", str(p[key])]
     if p.get("llama_server"):
         env["LLAMA_SERVER"] = os.path.expanduser(p["llama_server"])
+    if p.get("model"):
+        env["MODEL"] = os.path.expanduser(p["model"])
+    if p.get("private_slots"):
+        env["SLOT_PATH"] = str((out / "slots").resolve())
     if dry:
         print(f"[dry] {name} rep{rep}: CTX={env['CTX']} PARALLEL={parallel} CACHE_RAM={env['CACHE_RAM']} "
               f"EXTRA='{p['extra']}' | {' '.join(runner[3:])}")
         return
     out.mkdir(parents=True, exist_ok=True)
-    slot_dir = Path("/dev/shm/slots")
-    for f in slot_dir.glob("*.bin") if slot_dir.exists() else []:
-        f.unlink()
+    if not p.get("private_slots"):
+        slot_dir = Path("/dev/shm/slots")
+        for f in slot_dir.glob("*.bin") if slot_dir.exists() else []:
+            f.unlink()
     log = open(out / "server.log", "w", encoding="utf-8")
     server = subprocess.Popen(["bash", "scripts/start_server.sh"], env=env, stdout=log, stderr=subprocess.STDOUT)
     try:

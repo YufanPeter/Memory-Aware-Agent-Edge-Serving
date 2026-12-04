@@ -136,6 +136,16 @@ class LlamaServerClient:
             out.append((int(t["id"]), piece.encode("utf-8") if isinstance(piece, str) else bytes(piece)))
         return out
 
+    async def count_tokens(self, text: str) -> int | None:
+        """Count completion prompt tokens without fetching token pieces."""
+        try:
+            response = await self._ctl.post("/tokenize", json={"content": text, "add_special": True,
+                                                              "parse_special": True})
+            response.raise_for_status()
+            return len(response.json()["tokens"])
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            return None
+
     async def slots_state(self) -> list[dict[str, Any]]:
         r = await self._ctl.get("/slots")
         r.raise_for_status()
@@ -355,6 +365,9 @@ class MockLLM:
     async def tokenize(self, text: str) -> list[tuple[int, bytes]]:
         """Toy tokenizer for the mock: a token is an optional space plus a run of non-spaces."""
         return [(hash(p) % 100_000, p.encode("utf-8")) for p in self._MOCK_TOKEN.findall(text)]
+
+    async def count_tokens(self, text: str) -> int:
+        return self.tokens(text)
 
     async def slot_trim(self, slot: int, ranges: list[tuple[int, int]]) -> SlotOpResult:
         """Like the patched server: delete token ranges (mock tokenization) from the slot."""
