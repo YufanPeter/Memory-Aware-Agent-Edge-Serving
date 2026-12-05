@@ -9,7 +9,7 @@ CSE 291A course project. HotpotQA ReAct agents served by llama.cpp under a bound
   budget and never overflows the pool (the *base*), and **selective KV**: once an agent has used a
   search result, the less relevant sentences are deleted from its KV in place (a llama-server patch),
   with no re-prefill. On a 16k-token pool with 70% long-retrieval agents, selective KV raises peak
-  goodput by 10% over the tuned base and cuts p95 / p99 task latency by 22% / 26% at 80% load, with
+  goodput by 21% over the tuned base (both at their best admission setting, 5 runs each) and cuts p95 / p99 task latency by 22% / 26% at 80% load, with
   unchanged F1 and no pool overflow. A grouped KV pool (idea B) is not implemented. Plan, results
   and history: [docs/phase2_ideas.md](docs/phase2_ideas.md) (§4.7 for the main results); llama.cpp
   internals and measurements: [docs/phase2_notes.md](docs/phase2_notes.md).

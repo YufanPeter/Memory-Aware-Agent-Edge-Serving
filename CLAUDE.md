@@ -69,8 +69,8 @@ text deletion (deleted tokens are not logged), where it is an estimate cross-che
     (60.4): **+13.6%, clear**; kv rho 1.75 33.6 +- 0.7 (63.7): **+20.7% at the same rho, clear** (the peak-goodput
     claim; base rho 2.0 25.3 +- 1.7 is below its 1.75). Paired dF1 +0.005 / +0.011, 0 failures. The earlier +26%
     came from code before the smoke-check fixes; +10.2% was the 2-run value. No more runs for the report.
-  - Text deletion + re-prefill control (same file, rho 1.5 / 1.75 for both mechanisms): best vs best kv 33.7 vs text
-    33.2, **goodput tie** (+1.4%, bar 1.1). kv is faster per request in all 4 run pairs (TPOT p50 -12-18%, TTFT p95
+  - Text deletion + re-prefill control (same file, rho 1.5 / 1.75 for both mechanisms): best vs best kv 33.6 (5 runs) vs
+    text 33.2 (2 runs), **goodput tie** (+1.1%, bar 1.3; 2-run kv 33.7 gave the same verdict). kv is faster per request in all 4 run pairs (TPOT p50 -12-18%, TTFT p95
     -22-26%, prefill tokens -14-16%) although it deletes 22% fewer chars (spans off token boundaries are skipped).
     So the gain over the base comes from deleting used search content; in-place deletion's edge is no re-prefill
     (per-request latency), not goodput, at 16k on the A10G. Both bests sit at rho 1.75 (grid edge): a limitation.
