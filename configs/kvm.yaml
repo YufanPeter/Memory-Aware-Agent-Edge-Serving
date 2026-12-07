@@ -26,3 +26,4 @@ presets:
   act_erase:    {actions: erase}
   act_offload:  {actions: offload}
   adm_duty:     {admission: duty, theta: 0.8}
+  ours_auto:    {admission: adaptive}                                   # nod X41: no omega, no tuned K; --k is only the cap

@@ -90,7 +90,7 @@ class KVConfig:
     ctx: int = 0                  # -c; 0 = take it from /props
     margin: int = 128
     gate: str = "full"            # none | active | full
-    admission: str = "kv"         # fixed | kv | duty
+    admission: str = "kv"         # fixed | kv | duty | adaptive (nod X41: no knob)
     k: int = 8                    # fixed K, or K_max for kv/duty
     omega: float = 1.0
     theta: float = 0.8
@@ -330,6 +330,8 @@ class KVManager:
         self.host_cached = self.observe and not cfg.pinned and cfg.cache_ram_mib > 0
         self.host_cap = int(cfg.host_frac * cfg.ctx * BYTES_PER_TOKEN)
         self.adm: Admission = make_admission(cfg, self._duty)
+        if hasattr(self.adm, "listener"):   # adaptive admission: log every change of its limit
+            self.adm.listener = self._on_adapt
         self.slots: dict[int, SlotKV] = {}
         self.agents: dict[str, AgentKV] = {}
         self.pool = SlotPool(())
@@ -435,6 +437,7 @@ class KVManager:
         now = time.monotonic()
         a = AgentKV(task_id, profile, slot, ticket, R_hat=R_j, family=fam, t_admit=now)
         self.agents[task_id] = a
+        self.adm.on_admit(task_id)
         self.n_not_started += 1
         self.admitted += 1
         self.max_agents = max(self.max_agents, len(self.agents))
@@ -511,6 +514,8 @@ class KVManager:
                 a.started = True
                 self.n_not_started -= 1
         a.tok_P = n_tok
+        if first:
+            self.adm.on_start_size(n_tok)
         if n_tok >= self.cap and a.task_id not in self.exceeded:   # listed for every configuration (spec §2.2)
             self.exceeded.append(a.task_id)
             self._stats[a.task_id]["exceeded"] = True
@@ -731,6 +736,13 @@ class KVManager:
     def _bump(self) -> None:
         self._epoch += 1
         self._kick()
+
+    def _on_adapt(self, rec: dict[str, Any]) -> None:
+        """The adaptive admission moved its limit: log it and let the admission head look again."""
+        self.events.emit("kv_adapt", **rec, n_agents=len(self.agents), queue=len(self.adm.queue))
+        t = self.adm.head()
+        if t is not None and t.fut is not None and not t.fut.done():
+            t.fut.set_result(None)
 
     def _shrinks(self, w: _Waiter) -> bool:
         """Does w only shrink its own resident slot (f <= s: an eager TRIM compaction rewrites the
@@ -1562,6 +1574,7 @@ class KVManager:
             old = self._duty_ewma.get(a.profile)
             self._duty_ewma[a.profile] = d if old is None else 0.8 * old + 0.2 * d
         del self.agents[task_id]
+        self.adm.on_release(task_id, status in ("ok", "forced", "parse_fail"))   # the runner's "completed"
         self._bump()
 
     # --- ledger ---------------------------------------------------------------------------
@@ -1665,6 +1678,7 @@ class KVManager:
             "offloaded_token_s": round(self._off_tok_s, 1),
             "gate_wait": {f"p{p}": _wait_stats(v) for p, v in self._gate_waits.items()},
             "admit_wait": _wait_stats(self._admit_waits),
+            **({"adaptive": st} if (st := self.adm.stats()) is not None else {}),
             "admission_bind_s": {k: round(v, 2) for k, v in self._bind_s.items()},
             "cost_model": self.cost.params(),
             "delay_obs": {t: len(v) for t, v in self.delays.obs.items()},

@@ -13,6 +13,9 @@ waiting ticket may be admitted, so a long task is never bypassed. A ticket is ad
 (c) is waived while nothing is admitted, so a task whose projection alone exceeds the bound
 still runs (the gate keeps it safe; kv_infeasible catches what cannot run at all).
 
+AdaptiveAdmission (nod X41) has no knob: it replaces (a) and (c) with a concurrency limit L that
+it moves by one after every measurement of throughput (see the class).
+
 SlotPool gives a managed agent one slot for its lifetime: a STALE slot of the same prompt
 family first (its prefix is reused), then a FREE one, then any STALE one.
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Sequence
 
@@ -71,6 +75,19 @@ class Admission:
     def fits(self, agents: Sequence[Any], R_hat_j: int) -> bool:
         return True
 
+    # Hooks the manager calls on every admission; only AdaptiveAdmission uses them.
+    def on_admit(self, task_id: str) -> None:
+        pass
+
+    def on_start_size(self, tokens: int) -> None:
+        pass
+
+    def on_release(self, task_id: str, done: bool) -> None:
+        pass
+
+    def stats(self) -> dict[str, Any] | None:
+        return None
+
 
 class FixedK(Admission):
     kind = "fixed"
@@ -108,8 +125,135 @@ class DutyAdmission(Admission):
         return sum(self.duty(a.profile) * a.R_hat for a in agents) + R_hat_j <= self.limit()
 
 
+class AdaptiveAdmission(Admission):
+    """Admission without a knob (nod X41): keep a limit L on the number of admitted tasks and
+    climb it by measured throughput, one step at a time.
+
+    The rule, in the owner's words: after one more agent is let in, keep it if throughput went
+    up, otherwise go back; judge only after the tasks in the pool have turned over; throughput
+    is the number of agents in the pool divided by the time a task spends in it (Little's law).
+
+      start    L = 1 until the first task's first prompt is tokenized (P0 tokens), then
+               L = (c - m) // P0: as many tasks as fit at their starting size. Contexts only
+               grow, so this start leans towards admitting and the first step goes down.
+      flush    after every change of L, wait until every task that was in the pool at that
+               moment has been released (their stay mixes the old and the new L). The tasks
+               admitted meanwhile are the cohort: they live under the new L from admission on.
+      measure  wait until the whole cohort has been released, long tasks included, then
+                   X = (time-average number of tasks in the pool since the change)
+                       * (share of the cohort that completed) / (mean stay of the cohort).
+      step     X < the previous X: turn around. Then L += direction (1 <= L <= k).
+
+    Counting completions in a window instead was tried first and dropped: one turnover holds
+    only about L completions and the window ends on the longest of them, which made the
+    estimate swing by 30% and favour the step just taken.
+
+    Every number comes from the run: P0 and the observed stays. Nothing is picked by looking at
+    goodput. `k` is only the hard cap (the runner's workers / the server's slots). Condition
+    (b) of the module docstring (nobody waits at the gate) still applies.
+    """
+
+    kind = "adaptive"
+
+    def __init__(self, k: int, cap: int, gated: bool = True,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        super().__init__(k, cap, gated)
+        self.clock = clock
+        self.L: int | None = None            # None until the first start size is known
+        self.direction = -1
+        self.phase = "start"                 # start | flush | measure
+        self.present: dict[str, float] = {}  # admitted, not yet released -> time of admission
+        self._old: set[str] = set()          # in the pool when L last changed, still there
+        self._cohort: set[str] = set()       # admitted during the flush, still there
+        self._stays: list[float] = []        # the released cohort members' time in the pool
+        self._done = 0                       # ... of which completed
+        self._t0 = self._t_last = clock()    # when L last changed / when _area was last updated
+        self._area = 0.0                     # integral of len(present) dt since _t0
+        self._x_prev: float | None = None
+        self.history: list[dict[str, Any]] = []
+        self.listener: Callable[[dict[str, Any]], None] | None = None
+
+    def n_limit(self) -> int:
+        return 1 if self.L is None else self.L
+
+    def limit(self) -> float:
+        return float(self.n_limit())
+
+    def can_admit(self, agents: Sequence[Any], R_hat_j: int, waiters: int, not_started: int = 0) -> bool:
+        if len(agents) >= self.n_limit():
+            self.blocked = "kmax" if self.n_limit() >= self.k else "adaptive"
+        elif self.gated and (waiters > 0 or not_started > 0):
+            self.blocked = "gate"
+        else:
+            self.blocked = None
+        return self.blocked is None
+
+    def _tick(self) -> float:
+        now = self.clock()
+        self._area += len(self.present) * (now - self._t_last)
+        self._t_last = now
+        return now
+
+    def on_admit(self, task_id: str) -> None:
+        self.present[task_id] = self._tick()
+        if self.phase == "flush":
+            self._cohort.add(task_id)
+
+    def on_start_size(self, tokens: int) -> None:
+        if self.L is None and tokens > 0:
+            self._tick()
+            self._set_limit(max(1, min(self.k, self.cap // tokens)), start_size=tokens)
+
+    def on_release(self, task_id: str, done: bool) -> None:
+        now = self._tick()
+        t_in = self.present.pop(task_id, None)
+        self._old.discard(task_id)
+        if task_id in self._cohort and t_in is not None:
+            self._cohort.discard(task_id)
+            self._stays.append(now - t_in)
+            self._done += bool(done)
+        if self.phase == "flush" and not self._old and (self._cohort or self._stays):
+            self.phase = "measure"
+        if self.phase == "measure" and not self._cohort:
+            self._measure(now)
+
+    def _measure(self, now: float) -> None:
+        stay = sum(self._stays) / len(self._stays)
+        span = now - self._t0
+        if stay <= 0 or span <= 0:               # cannot happen on a real clock
+            self._set_limit(self.L)
+            return
+        n_bar = self._area / span
+        x = n_bar * (self._done / len(self._stays)) / stay
+        if self._x_prev is not None and x < self._x_prev:
+            self.direction = -self.direction
+        self._x_prev = x
+        new = self.L + self.direction
+        if not 1 <= new <= self.k:               # at a bound: turn around instead of standing still
+            self.direction = -self.direction
+            new = self.L + self.direction
+        self._set_limit(max(1, min(self.k, new)), x_per_min=round(60 * x, 3), n_bar=round(n_bar, 2),
+                        stay_s=round(stay, 3), cohort=len(self._stays), completed=self._done, span_s=round(span, 3))
+
+    def _set_limit(self, new: int, **measured: Any) -> None:
+        rec = {"L_old": self.L, "L": new, "direction": self.direction, "x_per_min": None, **measured}
+        self.L, self.phase = new, "flush"
+        self._old, self._cohort, self._stays, self._done = set(self.present), set(), [], 0
+        self._t0, self._area = self._t_last, 0.0
+        self.history.append(rec)
+        if self.listener is not None:
+            self.listener(rec)
+
+    def stats(self) -> dict[str, Any] | None:
+        ls = [h["L"] for h in self.history]
+        return {"L_start": ls[0] if ls else None, "L_final": self.L, "L_min": min(ls) if ls else None,
+                "L_max": max(ls) if ls else None, "steps": max(0, len(ls) - 1), "history": self.history}
+
+
 def make_admission(cfg: Any, duty: Callable[[str], float]) -> Admission:
     cap, gated = cfg.ctx - cfg.margin, cfg.gate != "none"
+    if cfg.admission == "adaptive":
+        return AdaptiveAdmission(cfg.k, cap, gated)
     if cfg.admission == "kv":
         return KVAdmission(cfg.k, cap, cfg.omega, gated)
     if cfg.admission == "duty":

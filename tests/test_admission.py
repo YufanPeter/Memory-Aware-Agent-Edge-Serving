@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from edgeserve.admission import DutyAdmission, FixedK, KVAdmission, SlotPool
+from edgeserve.admission import AdaptiveAdmission, DutyAdmission, FixedK, KVAdmission, SlotPool
 from edgeserve.events import EventLog
 from edgeserve.kvm import KVManager
 from edgeserve.mockpool import MockPoolLLM
@@ -110,3 +110,99 @@ async def test_k_max_caps_admission_under_ample_memory(tmp_path):
     r = await run_tasks("ours", specs, capacity=65536, k=12, tmp=tmp_path, overrides={"k": 3})
     assert_clean(r, tmp_path)
     assert r.kvm.max_agents == 3 and max(e["n_agents"] for e in r.ev("kv_admit")) == 3
+
+
+# --- adaptive admission (nod X41): no knob, the limit L climbs by measured throughput --------
+
+def closed_loop(adm: AdaptiveAdmission, clock: list[float], slowdown, n_tasks: int, start_tokens: int = 100,
+                work=lambda i: 0.7 + 0.6 * ((i * 0.618) % 1)) -> None:
+    """A backlogged queue against a pool where every task advances at 1 / slowdown(n) while n
+    tasks are in it (so throughput is n / slowdown(n) tasks per unit of work)."""
+    left: dict[str, float] = {}
+    i = 0
+    while i < n_tasks or left:
+        while i < n_tasks and adm.can_admit(list(left), 0, waiters=0):
+            tid = f"t{i}"
+            left[tid] = work(i)
+            adm.on_admit(tid)
+            if i == 0:
+                adm.on_start_size(start_tokens)
+            i += 1
+        tid = min(left, key=left.get)
+        step = left[tid]
+        clock[0] += step * slowdown(len(left))
+        left = {t: w - step for t, w in left.items() if t != tid}
+        adm.on_release(tid, True)
+
+
+def peak_at_6(n: int) -> float:
+    return 1.0 if n <= 6 else 1.0 + 0.5 * (n - 6)      # n / slowdown: 5, 6, 4.7, 4, 3.6 at n = 5..9
+
+
+def test_adaptive_starts_at_what_fits_at_the_starting_size():
+    adm = AdaptiveAdmission(k=16, cap=1000)
+    assert adm.limit() == 1 and adm.can_admit([], 0, waiters=0)
+    assert not adm.can_admit(["a"], 0, waiters=0) and adm.blocked == "adaptive"
+    adm.on_admit("a")
+    adm.on_start_size(300)
+    assert adm.L == 3 and adm.history[0]["start_size"] == 300
+    adm.on_start_size(10)                                # only the first task sets the start
+    assert adm.L == 3
+    assert AdaptiveAdmission(k=4, cap=1000).n_limit() == 1
+    small = AdaptiveAdmission(k=4, cap=1000)
+    small.on_start_size(10)
+    assert small.L == 4                                  # never above the hard cap k
+    big = AdaptiveAdmission(k=4, cap=1000)
+    big.on_start_size(5000)
+    assert big.L == 1                                    # never below one
+
+
+def test_adaptive_still_waits_for_the_gate_queue_and_the_first_acquire():
+    adm = AdaptiveAdmission(k=8, cap=1000)
+    adm.on_start_size(100)
+    assert not adm.can_admit(["a"], 0, waiters=1) and adm.blocked == "gate"
+    assert not adm.can_admit(["a"], 0, waiters=0, not_started=1) and adm.blocked == "gate"
+    assert adm.can_admit(["a"], 0, waiters=0)
+    assert not adm.can_admit(list("abcdefgh"), 0, waiters=0) and adm.blocked == "kmax"
+
+
+def test_adaptive_follows_the_rule_and_climbs_to_the_peak():
+    clock = [0.0]
+    adm = AdaptiveAdmission(k=16, cap=1000, clock=lambda: clock[0])
+    closed_loop(adm, clock, peak_at_6, n_tasks=600)
+    h = adm.history
+    assert h[0]["L"] == 10 and h[0]["x_per_min"] is None            # 1000 // 100, nothing measured yet
+    for a, b in zip(h[1:], h[2:]):                                    # the rule, step by step
+        kept = b["x_per_min"] >= a["x_per_min"]
+        assert b["direction"] == (a["direction"] if kept else -a["direction"])
+        assert b["L"] == b["L_old"] + b["direction"] and b["L_old"] == a["L"]
+    tail = [r["L"] for r in h[len(h) // 2:]]
+    assert set(tail) <= {5, 6, 7} and max(set(tail), key=tail.count) == 6
+
+
+def test_adaptive_climbs_up_from_a_start_that_is_too_low():
+    clock = [0.0]
+    adm = AdaptiveAdmission(k=16, cap=1000, clock=lambda: clock[0])
+    closed_loop(adm, clock, peak_at_6, n_tasks=600, start_tokens=500)   # starts at L = 2
+    tail = [r["L"] for r in adm.history[len(adm.history) // 2:]]
+    assert adm.history[0]["L"] == 2 and set(tail) <= {5, 6, 7}
+
+
+def test_adaptive_turns_around_at_the_bounds():
+    clock = [0.0]
+    adm = AdaptiveAdmission(k=3, cap=1000, clock=lambda: clock[0])
+    closed_loop(adm, clock, lambda n: 1.0, n_tasks=200)                 # more is always better: sits at k
+    ls = [r["L"] for r in adm.history]
+    assert set(ls) <= {1, 2, 3} and ls.count(3) >= len(ls) // 3
+
+
+async def test_adaptive_admission_on_the_mock_pool_is_clean(tmp_path):
+    specs = make_specs(11, 60, delay=(0.01, 0.03))
+    r = await run_tasks("ours_auto", specs, capacity=8192, k=12, tmp=tmp_path)
+    assert_clean(r, tmp_path)
+    steps = r.ev("kv_adapt")
+    assert steps and steps[0]["L_old"] is None and steps[0]["start_size"] > 0
+    assert all(1 <= e["L"] <= 12 for e in steps) and len(steps) >= 3
+    st = r.kvm.summary()["adaptive"]
+    assert st["L_final"] == steps[-1]["L"] and st["steps"] == len(steps) - 1
+    assert r.kvm.max_agents <= max(e["L"] for e in steps)

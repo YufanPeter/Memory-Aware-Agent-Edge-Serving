@@ -32,7 +32,7 @@ PRIOR_UNTIL = 30         # from this many observations of a tool on, the prior i
 
 CHOICES = {
     "gate": ("none", "active", "full"),
-    "admission": ("fixed", "kv", "duty"),
+    "admission": ("fixed", "kv", "duty", "adaptive"),
     "lifecycle": ("observe", "server", "managed"),
     "timing": ("pressure_ttl", "lazy", "nosteal", "fixed_ttl", "always", "clairvoyant", "clairvoyant_pf"),
     "delay_model": ("online", "oracle_prior"),
