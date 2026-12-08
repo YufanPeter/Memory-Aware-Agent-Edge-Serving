@@ -1,0 +1,34 @@
+# X42 (nod): the cheap GPU batch for the final report, on dev (dev_long_200, 3 reps), 2026-12-02.
+# Points are listed in priority order, so a sweep cut short still has the most important cells.
+#
+# (a) No K to tune: managed_k (fixed K, full gate, our lifecycle) with K set to the cap K_max
+#     (16 at 16k x4, 8 at 8k x1) instead of a tuned K. Question: does the gate + lifecycle make K
+#     a knob you do not need to tune? Perf tuning hints both ways: 16k x4 managed_k K = 4/6/8/10
+#     -> 21.9/26.2/26.4/25.4 tasks/min (flat from 6); 8k x1 K = 2/3/4/5 -> 11.74/12.51/11.61/11.02
+#     goodput (falls past 3). Compare with the report's dev cells: managed_k at its tuned K
+#     (16k x4 K=8: 15.18; 8k x1 K=3: 16.68) and ours (14.66; 16.31).
+# (b) managed_k + TRIM (relevance:2), the cell the report lists as "not run": at K_max (no knob)
+#     and at managed_k's untrimmed tuned K (8; 3), so the TRIM effect is also read at the same K.
+#     Fixed admission does not use the peak priors; the refit TRIM priors are passed anyway so the
+#     setup matches ours+rel2.
+# omega under TRIM is tuned on perf first (x42_tune.yaml); its dev runs go in a later file.
+#
+# shrink_fast is left at its default (true); it has no effect without TRIM.
+# Mock check:
+#   uv run --no-sync python -m scripts.sweep configs/sweeps/x42_dev.yaml --mock --root results/mock_sweeps
+name: x42
+defaults: {workload: workloads/dev_long_200.json, parallel: 64, reps: 3, policy: managed_k}
+points:
+  # (a) untrimmed, K = K_max
+  - {name: c16k_d4_managedk_kmax16, ctx: 16384, delay_scale: 4.0, k: 16}
+  - {name: c8k_d1_managedk_kmax8, ctx: 8192, delay_scale: 1.0, k: 8}
+  # (b) TRIM relevance:2, K = K_max
+  - {name: c16k_d4_managedk_rel2_kmax16, ctx: 16384, delay_scale: 4.0, k: 16, trim: "relevance:2",
+     trim_eager: true, kvm: {priors: configs/kv_priors_trim_relevance2.json}}
+  - {name: c8k_d1_managedk_rel2_kmax8, ctx: 8192, delay_scale: 1.0, k: 8, trim: "relevance:2",
+     trim_eager: true, kvm: {priors: configs/kv_priors_trim_relevance2.json}}
+  # (b) TRIM relevance:2, K = managed_k's untrimmed tuned K
+  - {name: c16k_d4_managedk_rel2_k8, ctx: 16384, delay_scale: 4.0, k: 8, trim: "relevance:2",
+     trim_eager: true, kvm: {priors: configs/kv_priors_trim_relevance2.json}}
+  - {name: c8k_d1_managedk_rel2_k3, ctx: 8192, delay_scale: 1.0, k: 3, trim: "relevance:2",
+     trim_eager: true, kvm: {priors: configs/kv_priors_trim_relevance2.json}}

@@ -1,0 +1,24 @@
+# X42 (nod): retune omega for ours + TRIM (relevance:2) on perf (p1_long_200), 1 rep per knob,
+# 2026-12-02. The report kept the untrimmed omega = 1 under TRIM, and admission with the refit
+# priors then ran ~50% more agents and paid it in recompute; it lists the retune as "not run".
+# Rule fixed before any run (the report's Phase 2 rule): per point, the highest goodput among the
+# omega values completing >= 95% of tasks (else the highest completion); omega = 1 is in the grid
+# so the untrimmed choice can win. The picked omega then runs on dev, 3 reps (written afterwards).
+# Mock check:
+#   uv run --no-sync python -m scripts.sweep configs/sweeps/x42_tune.yaml --mock --root results/mock_sweeps
+name: x42_tune
+defaults: {workload: workloads/p1_long_200.json, parallel: 64, reps: 1, policy: ours,
+           trim: "relevance:2", trim_eager: true}
+points:
+  - {name: c16k_d4_ours_rel2_w0, ctx: 16384, delay_scale: 4.0, k: 16,
+     kvm: {omega: 0.0, priors: configs/kv_priors_trim_relevance2.json}}
+  - {name: c16k_d4_ours_rel2_w0.5, ctx: 16384, delay_scale: 4.0, k: 16,
+     kvm: {omega: 0.5, priors: configs/kv_priors_trim_relevance2.json}}
+  - {name: c16k_d4_ours_rel2_w1, ctx: 16384, delay_scale: 4.0, k: 16,
+     kvm: {omega: 1.0, priors: configs/kv_priors_trim_relevance2.json}}
+  - {name: c8k_d1_ours_rel2_w0, ctx: 8192, delay_scale: 1.0, k: 8,
+     kvm: {omega: 0.0, priors: configs/kv_priors_trim_relevance2.json}}
+  - {name: c8k_d1_ours_rel2_w0.5, ctx: 8192, delay_scale: 1.0, k: 8,
+     kvm: {omega: 0.5, priors: configs/kv_priors_trim_relevance2.json}}
+  - {name: c8k_d1_ours_rel2_w1, ctx: 8192, delay_scale: 1.0, k: 8,
+     kvm: {omega: 1.0, priors: configs/kv_priors_trim_relevance2.json}}
