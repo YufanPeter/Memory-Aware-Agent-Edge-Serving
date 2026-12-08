@@ -1,0 +1,57 @@
+# Keep vs give up idle KV, across tool-delay scales.
+#
+# Question: when is it fine NOT to keep an idle agent's KV? The break-even of the manager
+# is T* = B/S = (A+S)/S * min(c_off, c_drop) (edgeserve/policies.py: break_even); Phase 1
+# measured 1.7-3.0 s at K=16, against a 0.8 s median tool delay at scale x1. The Phase 2
+# runs only covered scales x1 and x4, so this sweep scales tool delays from x0.25 (median
+# 0.2 s) to x16 (median 12.8 s; the 5 s cap scales too) at one tight pool (16k, the main
+# Phase 2 point), and runs the same workload under lifecycles that keep more or less KV:
+#
+#   keep         nosteal       a new task never takes idle KV; only returning agents evict
+#   ours         ours          pressure-gated TTL (keep until rent >= break-even B)
+#   lazy         lazy          any waiter may take idle KV at once
+#   never_off    always_off    offload every agent's KV at every tool call (host tier)
+#   never_drop   ours + {timing: always, actions: drop}    drop to the shared prefix at every tool call
+#   never_erase  ours + {timing: always, actions: erase}   erase everything at every tool call
+#   server       gated_k K=6   llama.cpp's own purge (fixed K, active gate) as the runtime default
+#
+# Everything else is the p2 16k x4 setup: dev_long_200, K_max 16, omega 1 (ours* there; not
+# retuned per scale, so the admission is held fixed and only the lifecycle changes).
+# Mock check on a laptop:
+#   uv run --no-sync python -m scripts.sweep configs/sweeps/kv_keep_delay.yaml --mock --root results/mock_sweeps
+name: kv_keep_delay
+defaults: {workload: workloads/dev_long_200.json, parallel: 64, reps: 1, ctx: 16384, k: 16,
+           policy: ours, kvm: {omega: 1.0}}
+points:
+  # x0.25: median 0.2 s
+  - {name: d025_keep, delay_scale: 0.25, policy: nosteal}
+  - {name: d025_ours, delay_scale: 0.25, policy: ours}
+  - {name: d025_lazy, delay_scale: 0.25, policy: lazy}
+  - {name: d025_never_off, delay_scale: 0.25, policy: always_off}
+  - {name: d025_never_drop, delay_scale: 0.25, kvm: {timing: always, actions: drop}}
+  - {name: d025_never_erase, delay_scale: 0.25, kvm: {timing: always, actions: erase}}
+  - {name: d025_server, delay_scale: 0.25, policy: gated_k, k: 6, kvm: {}}
+  # x1: median 0.8 s
+  - {name: d1_keep, delay_scale: 1.0, policy: nosteal}
+  - {name: d1_ours, delay_scale: 1.0, policy: ours}
+  - {name: d1_lazy, delay_scale: 1.0, policy: lazy}
+  - {name: d1_never_off, delay_scale: 1.0, policy: always_off}
+  - {name: d1_never_drop, delay_scale: 1.0, kvm: {timing: always, actions: drop}}
+  - {name: d1_never_erase, delay_scale: 1.0, kvm: {timing: always, actions: erase}}
+  - {name: d1_server, delay_scale: 1.0, policy: gated_k, k: 6, kvm: {}}
+  # x4: median 3.2 s
+  - {name: d4_keep, delay_scale: 4.0, policy: nosteal}
+  - {name: d4_ours, delay_scale: 4.0, policy: ours}
+  - {name: d4_lazy, delay_scale: 4.0, policy: lazy}
+  - {name: d4_never_off, delay_scale: 4.0, policy: always_off}
+  - {name: d4_never_drop, delay_scale: 4.0, kvm: {timing: always, actions: drop}}
+  - {name: d4_never_erase, delay_scale: 4.0, kvm: {timing: always, actions: erase}}
+  - {name: d4_server, delay_scale: 4.0, policy: gated_k, k: 6, kvm: {}}
+  # x16: median 12.8 s
+  - {name: d16_keep, delay_scale: 16.0, policy: nosteal}
+  - {name: d16_ours, delay_scale: 16.0, policy: ours}
+  - {name: d16_lazy, delay_scale: 16.0, policy: lazy}
+  - {name: d16_never_off, delay_scale: 16.0, policy: always_off}
+  - {name: d16_never_drop, delay_scale: 16.0, kvm: {timing: always, actions: drop}}
+  - {name: d16_never_erase, delay_scale: 16.0, kvm: {timing: always, actions: erase}}
+  - {name: d16_server, delay_scale: 16.0, policy: gated_k, k: 6, kvm: {}}
