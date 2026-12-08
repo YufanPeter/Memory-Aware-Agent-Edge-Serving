@@ -12,6 +12,13 @@ changed byte. Eager (--trim-eager): right after a tool-calling Thought/Action, b
 tool_start, one prefill-only request (kind 'trim') sends the compacted prompt, so the slot
 holds the compacted context during the tool wait and the next request is a pure append.
 With trim 'none' none of this runs and prompts, events and traces are Phase 2's exactly.
+
+Selective KV (X24, trim_mech 'kv', implies eager): at the same point, instead of the
+prefill-only request, the dropped sentences are deleted from the slot's KV in place (Yufan's
+patched llama-server trim, edgeserve/kvtrim.py maps them to token ranges) and from the
+prompt text, so nothing is recomputed. Deleting cannot insert TRIM's "…" marker, so the kv
+mechanism removes the sentences without one; spans whose ends are not token boundaries stay.
+No lazy compaction runs with 'kv' (the slot and the prompt must stay identical).
 """
 from __future__ import annotations
 
@@ -30,7 +37,9 @@ from edgeserve.llm import LLMResult
 from edgeserve.profiles import Profile
 from edgeserve.prompt import CHATML, CLOSEDBOOK_RULES, ONESHOT_RULES, Prompt, react_system
 from edgeserve.tools import ToolBox
-from edgeserve.trim import TrimContext, TrimMode, TrimStats, compact_observation, idf_table, parse_mode
+from edgeserve.kvtrim import apply_spans, plan_verified, segment_spans
+from edgeserve.trim import (SENTENCE_KINDS, TrimContext, TrimMode, TrimStats, compact_observation, idf_table,
+                            parse_mode)
 
 STOP = ["\nObservation", "\nExplanation"] + CHATML["stop"]   # the Explanation is its own request
 _ACTION_LINE = re.compile(r"^\s*Action\s*\d*\s*:?\s*(.*)$", re.M)   # the colon is sometimes dropped
@@ -41,7 +50,9 @@ _FINISH_LOOSE = re.compile(r"finish\s*[:\[]?\s*(.+?)\]?\s*$", re.I)
 # so it asks for 1 token: the sampled token is never decoded, the slot holds exactly the prompt.
 TRIM_N_PREDICT = 1
 TRIM_TOTALS = ("obs", "obs_changed", "chars_before", "chars_after", "sents_kept", "sents_dropped", "sf_kept",
-               "sf_dropped", "requests")
+               "sf_dropped", "requests", "kv_ops", "kv_failed", "kv_tokens", "kv_spans", "kv_skipped",
+               "kv_retok_dropped")
+TRIM_MECHS = ("text", "kv")
 
 
 def parse_action(text: str) -> tuple[str, str] | None:
@@ -123,11 +134,15 @@ class _TaskTrim:
 
 class Agent:
     def __init__(self, llm: Any, corpus: Corpus, events: EventLog, seed: int = 0,
-                 delay_scale: float = 1.0, trim: str | TrimMode = "none", trim_eager: bool = False) -> None:
+                 delay_scale: float = 1.0, trim: str | TrimMode = "none", trim_eager: bool = False,
+                 trim_mech: str = "text") -> None:
+        if trim_mech not in TRIM_MECHS:
+            raise ValueError(f"unknown trim mechanism {trim_mech!r}")
         self.llm, self.corpus, self.events = llm, corpus, events
         self.seed, self.delay_scale = seed, delay_scale
         self.trim = parse_mode(trim)
-        self.trim_eager = trim_eager and self.trim.active
+        self.trim_mech = trim_mech if self.trim.active else "text"
+        self.trim_eager = (trim_eager or self.trim_mech == "kv") and self.trim.active
         self._idf = idf_table(corpus) if self.trim.needs_idf else None
 
     async def _generate(self, trace: TaskTrace, prompt: Prompt, step: int, kind: str,
@@ -153,7 +168,7 @@ class Agent:
         """Compact every consumed observation not compacted yet (in the loop that is the one
         before the newest). Returns the first observation whose text changed: the request
         built next differs from the previous prompt from inside it. One 'trim' event each."""
-        if tt is None:
+        if tt is None or self.trim_mech == "kv":
             return None
         first: int | None = None
         for i, sp in enumerate(tt.spans):
@@ -175,6 +190,96 @@ class Agent:
                 first = sp.n
         return first
 
+    async def _kv_compact(self, trace: TaskTrace, p: Prompt, tt: _TaskTrim | None, step: int) -> None:
+        """Selective KV: delete the sentences the selector drops from every consumed observation
+        not processed yet, in the slot's KV (one trim op) and in the prompt. Spans that do not fall
+        on token boundaries, or whose deletion would re-tokenize differently, are left in place;
+        if the op fails nothing is deleted anywhere. One 'trim' event per observation."""
+        if tt is None:
+            return
+        todo = [sp for sp in tt.spans if not sp.trimmed and sp.generated is not None]
+        if not todo:
+            return
+        drop: set[int] = set()
+        for sp in todo:
+            pieces = p.segments[sp.start:sp.end]
+            ctx = TrimContext(question=tt.question, generated=sp.generated, page=sp.page, idf=self._idf)
+            kept = self.trim.kept(pieces, ctx)
+            drop |= {sp.start + j for j, (k, _) in enumerate(pieces) if k in SENTENCE_KINDS and j not in kept}
+            sp.trimmed = True
+        before = {sp.n: self._obs_counts(p.segments[sp.start:sp.end]) for sp in todo}
+        at_char = {sp.n: sum(len(t) for _, t in p.segments[:sp.start]) for sp in todo}
+        t = trace.trim
+        spans = segment_spans(p.segments, drop)
+        kv: dict[str, Any] = {"tokens": 0, "skipped": 0, "retok_dropped": 0, "server_ms": None, "error": None}
+        if spans and trace.slot >= 0:
+            try:
+                plan = await plan_verified(self.llm.tokenize_pieces, p.text, spans)
+            except Exception as e:   # noqa: BLE001  tokenizer unreachable, or text and tokens disagree
+                kv["error"], spans = f"{type(e).__name__}: {e}"[:300], []
+            else:
+                kv["skipped"], kv["retok_dropped"] = plan.n_skipped, plan.n_retok_dropped
+                spans = plan.spans
+                if plan.ranges:
+                    t["kv_ops"] += 1
+                    r = await self.llm.slot_trim(trace.slot, plan.ranges)
+                    if r is None or not r.ok:   # nothing deleted on the server: keep the text too
+                        kv["error"] = "refused" if r is None else (r.error or "failed")
+                        spans = []
+                    else:
+                        kv["tokens"], kv["server_ms"] = r.tokens, r.server_ms
+        else:
+            spans = []
+        if kv["error"]:
+            t["kv_failed"] += 1
+        t["kv_tokens"] += kv["tokens"]
+        t["kv_spans"] += len(spans)
+        t["kv_skipped"] += kv["skipped"]
+        t["kv_retok_dropped"] += kv["retok_dropped"]
+        if spans:
+            self._apply_kv_spans(p, tt, spans)
+        for sp in todo:
+            cb, sb, fb = before[sp.n]
+            ca, sa, fa = self._obs_counts(p.segments[sp.start:sp.end])
+            st = TrimStats(chars_before=cb, chars_after=ca, sents_kept=sa, sents_dropped=sb - sa, sf_kept=fa,
+                           sf_dropped=fb - fa, changed=ca != cb)
+            self._account(trace, st)
+            self.events.emit("trim", task_id=trace.task_id, step=step, obs=sp.n, eager=True, mech="kv",
+                             at_char=at_char[sp.n], **st.to_dict())
+        self.events.emit("kv_trim", task_id=trace.task_id, step=step, slot=trace.slot, spans=len(spans), **kv)
+
+    @staticmethod
+    def _obs_counts(pieces: list[tuple[str, str]]) -> tuple[int, int, int]:
+        return (sum(len(x) for _, x in pieces), sum(k in SENTENCE_KINDS for k, _ in pieces),
+                sum(k == "obs_sf" for k, _ in pieces))
+
+    @staticmethod
+    def _apply_kv_spans(p: Prompt, tt: _TaskTrim, spans: list[tuple[int, int]]) -> None:
+        """Cut the char spans out of the prompt and move every observation's segment range to
+        where it lands (zero-length boundary markers survive apply_spans)."""
+        starts: dict[int, list[int]] = {}
+        ends: dict[int, list[int]] = {}
+        for i, sp in enumerate(tt.spans):
+            starts.setdefault(sp.start, []).append(i)
+            ends.setdefault(sp.end, []).append(i)
+        segs: list[tuple[str, str]] = []
+        for j in range(len(p.segments) + 1):
+            segs += [(f"\x00e{i}", "") for i in ends.get(j, [])]
+            segs += [(f"\x00s{i}", "") for i in starts.get(j, [])]
+            if j < len(p.segments):
+                segs.append(p.segments[j])
+        out: list[tuple[str, str]] = []
+        for kind, text in apply_spans(segs, spans):
+            if kind.startswith("\x00"):
+                sp = tt.spans[int(kind[2:])]
+                if kind[1] == "s":
+                    sp.start = len(out)
+                else:
+                    sp.end = len(out)
+            else:
+                out.append((kind, text))
+        p.segments[:] = out   # the list itself is aliased by TaskTrace.segments
+
     @staticmethod
     def _account(trace: TaskTrace, st: TrimStats) -> None:
         t = trace.trim
@@ -189,7 +294,8 @@ class Agent:
     async def run(self, task_id: str, item: HotpotItem, profile: Profile, slot: int = -1) -> TaskTrace:
         trace = TaskTrace(task_id=task_id, qid=item.id, profile=profile.name, qtype=item.qtype, slot=slot)
         if self.trim.active:
-            trace.trim = {"mode": str(self.trim), "eager": self.trim_eager, **{k: 0 for k in TRIM_TOTALS},
+            trace.trim = {"mode": str(self.trim), "eager": self.trim_eager, "mech": self.trim_mech,
+                          **{k: 0 for k in TRIM_TOTALS},
                           "chars_removed": 0}
         tools = ToolBox(self.corpus, item.sf_set, profile.search_sentences, profile.neighbors)
         if profile.mode in ("oneshot", "closedbook"):
@@ -267,7 +373,9 @@ class Agent:
                 trace.prediction = rec.arg
                 await self._explain(trace, p, n + 1, profile, tt)
                 return
-            if self.trim_eager and (k := self._compact(trace, p, tt, n, eager=True)) is not None:
+            if self.trim_mech == "kv":
+                await self._kv_compact(trace, p, tt, n)   # before tool_start, like the eager request
+            elif self.trim_eager and (k := self._compact(trace, p, tt, n, eager=True)) is not None:
                 # Before tool_start, so the manager's decision at the tool boundary sees the
                 # slot's compacted size; the next request then appends to this prompt.
                 res_t, _ = await self._generate(trace, p, n, "trim", TRIM_N_PREDICT, [], trimmed_obs=k)

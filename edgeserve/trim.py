@@ -16,6 +16,9 @@ tools.Observation as stored in Prompt.segments:
                reading the observation (its Thought/Action)
   relevance:m  keep the m sentences most similar to the question (IDF-weighted overlap of
                salient tokens; IDF over the corpus paragraphs)
+  share:f      keep the best-scoring share f of the observation's sentences (same scores as
+               relevance, at least one sentence; zero scores rank by position). Yufan's selective
+               KV keeps 30%: share:0.3.
 
 Framing (obs_meta: page titles, "Could not find ...", lookup counters) is always kept, and
 each run of dropped sentences becomes one obs_trim piece "…", so the observation still reads
@@ -44,7 +47,7 @@ SENTENCE_KINDS = ("obs_sf", "obs_other")
 OBS_KINDS = ("obs_sf", "obs_other", "obs_meta", "obs_trim")
 TRIM_KIND = "obs_trim"
 MARKER = "…"
-MODES = ("none", "oracle", "drop", "referenced", "relevance")
+MODES = ("none", "oracle", "drop", "referenced", "relevance", "share")
 
 # A standard English list plus the words the ReAct format itself puts into every Thought and
 # Action ("I need to search ...", "Action 2: lookup[...]"): they say nothing about content.
@@ -174,13 +177,26 @@ def keep_relevance(pieces: list[tuple[str, str]], ctx: TrimContext, m: int,
     return set(ranked[:m])
 
 
+def keep_share(pieces: list[tuple[str, str]], ctx: TrimContext, f: float) -> set[int]:
+    """The best-scoring ceil(f * n) sentences (at least one); ties and zero scores go to the
+    earlier sentence."""
+    scores = relevance_scores(pieces, ctx)
+    if not scores:
+        return set()
+    n_keep = max(1, math.ceil(f * len(scores) - 1e-9))
+    return set(sorted(scores, key=lambda i: (-scores[i], i))[:n_keep])
+
+
 @dataclass(frozen=True)
 class TrimMode:
     """A parsed --trim value. str() gives the canonical mode string back."""
     name: str = "none"
     m: int = 0
+    f: float = 0.0
 
     def __str__(self) -> str:
+        if self.name == "share":
+            return f"share:{self.f:g}"
         return f"relevance:{self.m}" if self.name == "relevance" else self.name
 
     @property
@@ -189,7 +205,7 @@ class TrimMode:
 
     @property
     def needs_idf(self) -> bool:
-        return self.name == "relevance"
+        return self.name in ("relevance", "share")
 
     def kept(self, pieces: list[tuple[str, str]], ctx: TrimContext) -> set[int]:
         """Indices of the sentence pieces this selector keeps (framing is kept regardless)."""
@@ -201,11 +217,13 @@ class TrimMode:
             return set()
         if self.name == "referenced":
             return keep_referenced(pieces, ctx)
+        if self.name == "share":
+            return keep_share(pieces, ctx, self.f)
         return keep_relevance(pieces, ctx, self.m)
 
 
 def parse_mode(mode: str | TrimMode) -> TrimMode:
-    """'none' | 'oracle' | 'drop' | 'referenced' | 'relevance:m' (m >= 1)."""
+    """'none' | 'oracle' | 'drop' | 'referenced' | 'relevance:m' (m >= 1) | 'share:f' (0 < f <= 1)."""
     if isinstance(mode, TrimMode):
         return mode
     s = str(mode).strip().lower()
@@ -216,6 +234,14 @@ def parse_mode(mode: str | TrimMode) -> TrimMode:
         if not arg.isdigit() or int(arg) < 1:
             raise ValueError(f"trim mode {mode!r}: relevance needs a sentence count, e.g. relevance:2")
         return TrimMode("relevance", int(arg))
+    if name == "share":
+        try:
+            f = float(arg)
+        except ValueError:
+            f = -1.0
+        if not 0 < f <= 1:
+            raise ValueError(f"trim mode {mode!r}: share needs a fraction in (0, 1], e.g. share:0.3")
+        return TrimMode("share", f=f)
     if arg:
         raise ValueError(f"trim mode {mode!r}: only relevance takes an argument")
     return TrimMode(name)

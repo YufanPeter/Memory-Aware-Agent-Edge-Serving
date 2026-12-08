@@ -19,7 +19,7 @@ MockPoolLLM, a bounded KV cell pool with slot actions, so every preset runs on a
 
 Without --policy and --mock-capacity the runner behaves exactly as in Phase 1.
 
-Phase 3: `--trim MODE` (none | oracle | drop | referenced | relevance:m) compacts consumed
+Phase 3: `--trim MODE` (none | oracle | drop | referenced | relevance:m | share:f) compacts consumed
 observations (edgeserve/trim.py), lazily before the next request or, with `--trim-eager`, with
 one prefill-only 'trim' request before each tool wait. `--mock-searches N` makes the mock agent
 search N times before it answers, so a mock run has observations to compact:
@@ -179,7 +179,7 @@ def trim_summary(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     tot = {k: sum(int(t.get(k) or 0) for t in tr) for k in TRIM_TOTALS + ("chars_removed",)}
     sf = tot["sf_kept"] + tot["sf_dropped"]
     sents = tot["sents_kept"] + tot["sents_dropped"]
-    return {"mode": tr[0]["mode"], "eager": tr[0]["eager"], **tot,
+    return {"mode": tr[0]["mode"], "eager": tr[0]["eager"], "mech": tr[0].get("mech", "text"), **tot,
             "kept_char_share": round(tot["chars_after"] / tot["chars_before"], 4) if tot["chars_before"] else None,
             "kept_sentence_share": round(tot["sents_kept"] / sents, 4) if sents else None,
             "sf_kept_share": round(tot["sf_kept"] / sf, 4) if sf else None,
@@ -250,6 +250,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit(str(e)) from None
     if args.trim_eager and not trim.active:
         raise SystemExit("--trim-eager needs a --trim mode other than none")
+    if args.trim_mech == "kv" and (not trim.active or not args.policy or not args.pin):
+        raise SystemExit("--trim-mech kv needs a --trim mode, a --policy (the manager runs the trim op) "
+                         "and pinned slots")
     corpus = Corpus.load(with_bm25=True)   # search suggestions and react_long neighbors
     if trim.needs_idf:   # seconds of tokenizing: done before the run's clock (EventLog) starts
         idf_table(corpus)
@@ -286,7 +289,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             f.unlink()
         pool = MockPoolLLM(script, capacity=capacity, n_slots=args.mock_slots, t_prefill=args.mock_prefill_s,
                            t_decode=args.mock_decode_s, cache_ram_mib=args.mock_cache_ram, slot_dir=slot_dir,
-                           op_timeout_s=cfg.op_timeout_s if cfg else 5.0)
+                           op_timeout_s=cfg.op_timeout_s if cfg else 5.0,
+                           tokenizer=args.mock_tokenizer or ("word" if args.trim_mech == "kv" else "chunk4"))
         llm = ctl = pool
         if cfg is not None:
             cfg.slot_dir, cfg.cache_ram_mib = str(slot_dir), args.mock_cache_ram
@@ -318,7 +322,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         kvm = KVManager(ctl, events, cfg, llm, profiles=profiles)
         events.listeners.append(kvm.on_event)
     agent = Agent(ManagedLLM(llm, kvm) if kvm else llm, corpus, events, seed=args.seed,
-                  delay_scale=args.delay_scale, trim=trim, trim_eager=args.trim_eager)
+                  delay_scale=args.delay_scale, trim=trim, trim_eager=args.trim_eager, trim_mech=args.trim_mech)
     queue: asyncio.Queue = asyncio.Queue()
     rows: list[dict[str, Any]] = []
     tasks_f = open(out / "tasks.jsonl", "w", buffering=1, encoding="utf-8", newline="\n")
@@ -402,7 +406,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "workload": args.workload, "workload_sha": hashlib.sha256(wl_text.encode()).hexdigest()[:16],
         "workload_meta": wl["meta"], "k": args.k, "pin_slots": args.pin, "cache_prompt": not args.no_cache,
         "delay_scale": args.delay_scale, "seed": args.seed, "mock": args.mock,
-        "trim": str(trim), "trim_eager": args.trim_eager,
+        "trim": str(trim), "trim_eager": args.trim_eager or args.trim_mech == "kv", "trim_mech": args.trim_mech,
         "profiles": {n: p.__dict__ for n, p in profiles.items()},
         "server_props": {k: props.get(k) for k in ("build_info", "model_path", "total_slots",
                                                    "default_generation_settings") if k in props},
@@ -456,6 +460,11 @@ def main() -> None:
     ap.add_argument("--mock-searches", type=int, default=1, help="with --mock: searches per ReAct task before finish")
     ap.add_argument("--trim", default="none",
                     help="Phase 3 TRIM selector: none | oracle | drop | referenced | relevance:m")
+    ap.add_argument("--trim-mech", choices=("text", "kv"), default="text",
+                    help="text: rewrite the prompt and re-prefill (TRIM); kv: delete the sentences from the "
+                         "slot's KV in place (patched llama-server, X24; implies eager)")
+    ap.add_argument("--mock-tokenizer", choices=("chunk4", "word"),
+                    help="MockPoolLLM tokenizer (default: word with --trim-mech kv, else chunk4)")
     ap.add_argument("--trim-eager", action="store_true",
                     help="compact with a prefill-only request before each tool wait (default: lazily)")
     args = ap.parse_args()

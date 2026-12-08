@@ -24,7 +24,8 @@ reports), `kvm_config` (--kvm-config), `env` (merged into the server's environme
 A point's `kvm` and `env` are merged key by key over the defaults' (other keys replace).
 A point without `policy` runs exactly the Phase 1 command line.
 Phase 3 keys: `trim` (a TRIM selector string: none | oracle | drop | referenced | relevance:m,
-passed as --trim) and `trim_eager` (bool, adds --trim-eager: one prefill-only request compacts
+passed as --trim) and `trim_mech` (text | kv: X24's in-place KV deletion on the patched server) and
+`trim_eager` (bool, adds --trim-eager: one prefill-only request compacts
 the slot before each tool wait). Both default to off and add their flags only when set, so a
 point without them runs exactly the Phase 2 command line. They are checked when the spec is
 loaded, so a typo fails before any server starts:
@@ -57,7 +58,7 @@ from edgeserve.trim import parse_mode
 DEFAULTS: dict[str, Any] = {"ctx": 65536, "parallel": 64, "cache_ram": 0, "extra": "", "delay_scale": 1.0,
                             "pin": True, "cache": True, "reps": 1, "task_timeout": 900, "seed": 0, "port": 8080,
                             "policy": None, "kvm": {}, "kvm_config": None, "env": {}, "trim": None,
-                            "trim_eager": False}
+                            "trim_eager": False, "trim_mech": "text"}
 SLOT_DIR = "/dev/shm/slots"
 
 
@@ -124,6 +125,8 @@ def runner_args(p: dict[str, Any], out: Path, mock: bool = False) -> list[str]:
         runner += ["--trim", str(parse_mode(p["trim"]))]
     if p["trim_eager"]:
         runner.append("--trim-eager")
+    if p["trim_mech"] != "text":
+        runner += ["--trim-mech", p["trim_mech"]]
     if mock:   # a Phase 2 point gets a MockPoolLLM shaped like its server (-c from --kvm ctx)
         runner.append("--mock")
         if p["policy"]:
@@ -246,6 +249,10 @@ def check_trim(name: str, p: dict[str, Any]) -> None:
         raise SystemExit(f"point {name}: {e}") from None
     if not isinstance(p["trim_eager"], bool):
         raise SystemExit(f"point {name}: trim_eager must be true or false, got {p['trim_eager']!r}")
+    if p["trim_mech"] not in ("text", "kv"):
+        raise SystemExit(f"point {name}: trim_mech must be text or kv, got {p['trim_mech']!r}")
+    if p["trim_mech"] == "kv" and not mode.active:
+        raise SystemExit(f"point {name}: trim_mech kv needs a trim mode other than none")
     if p["trim_eager"] and not mode.active:
         raise SystemExit(f"point {name}: trim_eager needs a trim mode other than none")
 

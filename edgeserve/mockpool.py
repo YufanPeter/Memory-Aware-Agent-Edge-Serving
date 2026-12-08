@@ -10,6 +10,8 @@ What it reproduces from llama.cpp b11960, because the manager's correctness depe
 (sc = server-context.cpp, kv = llama-kv-cache.cpp; E0a/E0b = results/e0, results/e0b):
 
 - A token is a 4-character chunk (the MockLLM count); token ids are interned chunks.
+  tokenizer="word" instead makes a token a word with one leading space, a newline its own token (BPE-like: a
+  sentence starting with a space starts a token), so selective KV (slot_trim) can be tested.
 - Prefix reuse: n_past = LCP(slot tokens, prompt); a fully cached prompt re-evaluates one token
   (sc:4314); the tail beyond n_past is freed (seq_rm, sc:4355). The last sampled token is never
   decoded, so a slot holds s = prompt_n + cache_n + predicted_n - 1 cells. `n_predict` 0
@@ -48,6 +50,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import json
+import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -61,6 +64,7 @@ BYTES_PER_TOKEN = 57_360        # f16 KV of Qwen2.5-7B per token in a slot file 
 FILE_HEADER_BYTES = 724         # E0b: 3,000 tokens -> 172,080,724 bytes
 PREFILL_CHUNK = 512
 SPAN_PAD = 256
+_WORD_PIECE = re.compile(r" ?\S+|\n|\s")   # BPE-like: a space joins the next word, a newline stands alone
 
 
 def lcp(a: list[int], b: list[int]) -> int:
@@ -106,8 +110,12 @@ class MockPoolLLM:
                  t_span: float = 0.0, cache_prompt: bool = True, return_progress: bool = False,
                  cache_ram_mib: float = 0.0, cache_idle_slots: bool = True, slot_prompt_similarity: float = 0.1,
                  slot_dir: str | Path | None = None, op_timeout_s: float = 5.0, tokenize_delay_s: float = 0.0,
-                 slots_stale: bool = False, op_hang: dict[str, float] | None = None) -> None:
+                 slots_stale: bool = False, op_hang: dict[str, float] | None = None,
+                 tokenizer: str = "chunk4") -> None:
+        if tokenizer not in ("chunk4", "word"):
+            raise ValueError(f"unknown mock tokenizer {tokenizer!r}")
         self.script = script
+        self.tokenizer = tokenizer
         self.capacity = capacity              # None: cell-unbounded (n_ctx reported as 0)
         self.kappa_s, self.kappa_r, self.op_fixed_s = kappa_s, kappa_r, op_fixed_s
         self.t_prefill, self.t_decode, self.t_span = t_prefill, t_decode, t_span
@@ -210,10 +218,14 @@ class MockPoolLLM:
 
     # --- tokens ----------------------------------------------------------------------------
 
+    def _pieces(self, text: str) -> list[str]:
+        if self.tokenizer == "word":
+            return _WORD_PIECE.findall(text)
+        return [text[i:i + 4] for i in range(0, len(text) - len(text) % 4, 4)]
+
     def _ids(self, text: str) -> list[int]:
         out = []
-        for i in range(0, len(text) - len(text) % 4, 4):
-            c = text[i:i + 4]
+        for c in self._pieces(text):
             t = self._vocab.get(c)
             if t is None:
                 t = self._vocab[c] = len(self._chunks)
@@ -551,6 +563,13 @@ class MockPoolLLM:
             return ids + [0] * (-self.tok_noise)
         return ids
 
+    async def tokenize_pieces(self, text: str) -> list[tuple[int, bytes]]:
+        """(id, piece bytes); with the chunk4 tokenizer the last len % 4 characters are not
+        covered, so only tokenizer="word" pools can serve selective KV."""
+        if self.tokenize_delay_s:
+            await asyncio.sleep(self.tokenize_delay_s)
+        return [(self._ids(c)[0], c.encode("utf-8")) for c in self._pieces(text)]
+
     async def slots(self) -> list[dict[str, Any]]:
         if self._frozen is not None:
             return [dict(d) for d in self._frozen]
@@ -586,11 +605,16 @@ class MockPoolLLM:
     async def slot_erase(self, slot: int) -> SlotOpResult:
         return await self._op("erase", slot, None)
 
-    async def _op(self, op: str, slot: int, filename: str | None) -> SlotOpResult:
+    async def slot_trim(self, slot: int, ranges: list[tuple[int, int]]) -> SlotOpResult:
+        """The patched server's trim: drop the cells of each token range, shift the rest down."""
+        return await self._op("trim", slot, None, [tuple(r) for r in ranges])
+
+    async def _op(self, op: str, slot: int, filename: str | None,
+                  ranges: list[tuple[int, int]] | None = None) -> SlotOpResult:
         """The client side: the server-side op is its own task, so a client timeout or
         cancellation does not stop it (as with the real server once the task has started)."""
         t0 = time.monotonic()
-        task = asyncio.ensure_future(self._server_op(op, slot, filename))
+        task = asyncio.ensure_future(self._server_op(op, slot, filename, ranges))
         self._op_tasks.add(task)
         task.add_done_callback(self._op_tasks.discard)
         try:
@@ -601,12 +625,13 @@ class MockPoolLLM:
         res.wall_ms = round((time.monotonic() - t0) * 1000, 3)
         return res
 
-    async def _server_op(self, op: str, slot: int, filename: str | None) -> SlotOpResult:
+    async def _server_op(self, op: str, slot: int, filename: str | None,
+                         ranges: list[tuple[int, int]] | None = None) -> SlotOpResult:
         res = SlotOpResult(ok=False, op=op, slot=slot, filename=filename, status=400)
         if not 0 <= slot < len(self._slots):
             res.error = "Invalid slot ID"
             return res
-        if op != "erase" and (not filename or any(c in filename for c in "/\\") or filename.startswith(".")):
+        if op not in ("erase", "trim") and (not filename or any(c in filename for c in "/\\") or filename.startswith(".")):
             res.error = "Invalid filename"
             return res
         sl = self._slots[slot]
@@ -618,6 +643,22 @@ class MockPoolLLM:
                 if op == "erase":
                     res.tokens = len(sl.tokens)
                     self._keep_first(sl, 0)
+                elif op == "trim":
+                    rs = sorted(ranges or [])
+                    n = len(sl.tokens)
+                    if not rs or any(not (0 <= a < b <= n) or (i and a < rs[i - 1][1]) for i, (a, b) in enumerate(rs)):
+                        res.error = "ranges must be non-empty, non-overlapping [p0, p1) within the slot's tokens"
+                    else:
+                        freed = []
+                        for a, b in reversed(rs):
+                            freed += sl.cells[a:b]
+                            del sl.cells[a:b]
+                            del sl.tokens[a:b]
+                        self._free.extend(freed)
+                        self._free.sort()
+                        self._used -= len(freed)
+                        self._mutated()
+                        res.tokens, res.left = len(freed), len(sl.tokens)
                 elif op == "save":
                     toks = list(sl.tokens)
                     self._write_file(filename or "", toks)

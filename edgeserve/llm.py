@@ -177,9 +177,9 @@ class _NoResponse(Exception):
 @dataclass
 class SlotOpResult:
     ok: bool
-    op: str                    # save | restore | erase
+    op: str                    # save | restore | erase | trim
     slot: int
-    tokens: int = 0            # n_saved / n_restored / n_erased
+    tokens: int = 0            # n_saved / n_restored / n_erased / n_trimmed
     bytes: int = 0             # n_written / n_read (0 for erase)
     server_ms: float | None = None   # timings.save_ms / restore_ms; erase reports none
     wall_ms: float = 0.0
@@ -187,6 +187,7 @@ class SlotOpResult:
     status: int = 0            # HTTP status, 0 if no response
     timeout: bool = False      # no answer within op_timeout_s: the server may or may not have run it
     filename: str | None = None
+    left: int = -1             # trim: tokens the slot holds afterwards (n_tokens)
 
 
 class SlotControl:
@@ -218,6 +219,18 @@ class SlotControl:
         r.raise_for_status()
         return [int(t) for t in r.json()["tokens"]]
 
+    async def tokenize_pieces(self, text: str) -> list[tuple[int, bytes]]:
+        """(token id, bytes of its piece) for `text`, tokenized as tokenize() does (selective KV:
+        edgeserve/kvtrim.py maps character spans onto token ranges with them)."""
+        r = await self._client.post("/tokenize", json={"content": text, "add_special": True,
+                                                       "parse_special": True, "with_pieces": True})
+        r.raise_for_status()
+        out = []
+        for t in r.json()["tokens"]:
+            piece = t["piece"]
+            out.append((int(t["id"]), piece.encode("utf-8") if isinstance(piece, str) else bytes(piece)))
+        return out
+
     async def slots(self) -> list[dict[str, Any]]:
         """Per-slot `n_prompt_tokens` (= prompt.tokens.size()); absent for a slot that never ran a task."""
         r = await self._client.get("/slots")
@@ -233,13 +246,19 @@ class SlotControl:
     async def slot_erase(self, slot: int) -> SlotOpResult:
         return await self._op("erase", slot, None)
 
-    async def _op(self, op: str, slot: int, filename: str | None) -> SlotOpResult:
+    async def slot_trim(self, slot: int, ranges: list[tuple[int, int]]) -> SlotOpResult:
+        """Delete the token ranges [p0, p1) from the slot's KV and shift later tokens down, with
+        no recompute (patched llama-server: tools/llama_patch/trim_slot.diff, Yufan's)."""
+        return await self._op("trim", slot, None, {"ranges": [list(r) for r in ranges]})
+
+    async def _op(self, op: str, slot: int, filename: str | None, body: dict[str, Any] | None = None) -> SlotOpResult:
         t0 = time.monotonic()
         res = SlotOpResult(ok=False, op=op, slot=slot, filename=filename)
+        if body is None:
+            body = {"filename": filename} if filename is not None else {}
         try:
             r = await asyncio.wait_for(
-                self._client.post(f"/slots/{slot}", params={"action": op},
-                                  json={"filename": filename} if filename is not None else {}),
+                self._client.post(f"/slots/{slot}", params={"action": op}, json=body),
                 self.op_timeout_s)
         except asyncio.TimeoutError:
             res.timeout, res.error = True, f"timeout after {self.op_timeout_s} s"
@@ -268,6 +287,9 @@ def parse_slot_op(res: SlotOpResult, d: dict[str, Any]) -> SlotOpResult:
     elif res.op == "restore":
         res.tokens, res.bytes = int(d["n_restored"]), int(d["n_read"])
         res.server_ms = float(t.get("restore_ms", 0.0))
+    elif res.op == "trim":
+        res.tokens, res.left = int(d["n_trimmed"]), int(d["n_tokens"])
+        res.server_ms = float(t.get("trim_ms", 0.0))
     else:
         res.tokens = int(d["n_erased"])
     res.ok = True

@@ -1,0 +1,37 @@
+# X24 (nod): Yufan's selective KV (in-place deletion on the patched llama-server, no recompute)
+# inside Jiawei's KV manager, against Jiawei's TRIM (rewrite the text, re-prefill the tail).
+# dev (dev_long_200), 3 reps, 2026-12-02. Points are in priority order.
+#
+# Needs the patched server: after scripts/aws_bootstrap.sh, run
+#   tools/llama_patch/apply_and_build.sh /mnt/nvme/llama.cpp
+# The patch only adds /slots actions (fork, trim); runs that never call them are unchanged, so
+# X42's runs can share the build.
+#
+# Same knobs as Jiawei's p3_dev / p3_dev_b1 (ours: omega 1, K_max 16 / 8, refit rel2 priors;
+# B1 at its retuned K 6 / 2), so each kv point differs from its text counterpart in the
+# mechanism only. Report values (text TRIM, dev, 3 reps):
+#   16k x4: ours 14.66, ours+rel2 15.05 (recomp 1,639 tok/task, give-ups 386), B1+rel2 K=6 16.00
+#   8k x1:  ours 16.31, ours+rel2 15.84 (recomp 1,891), B1+rel2 K=2 13.96
+# shrink_fast is the default (true), as in the report's fixed TRIM rows. The kv mechanism has no
+# "…" marker (a deletion cannot insert text), which may move F1 slightly.
+# share:0.3 is Yufan's selector (keep 30% of an observation's sentences by relevance); there are
+# no refit priors for it, so it borrows rel2's (it keeps more, so admission is optimistic).
+#
+# Mock check:
+#   uv run --no-sync python -m scripts.sweep configs/sweeps/x24_dev.yaml --mock --root results/mock_sweeps
+name: x24
+defaults: {workload: workloads/dev_long_200.json, parallel: 64, reps: 3, policy: ours, trim: "relevance:2",
+           kvm: {omega: 1.0, priors: configs/kv_priors_trim_relevance2.json}}
+points:
+  # 1. the mechanism swap in ours, with its text control on the same machine
+  - {name: c16k_d4_ours_rel2_kv, ctx: 16384, delay_scale: 4.0, k: 16, trim_mech: kv}
+  - {name: c16k_d4_ours_rel2_text, ctx: 16384, delay_scale: 4.0, k: 16, trim_eager: true}
+  - {name: c8k_d1_ours_rel2_kv, ctx: 8192, delay_scale: 1.0, k: 8, trim_mech: kv}
+  # 2. fixed K (B1 at its retuned K): is the recompute saving visible without the manager? (fixed
+  #    admission ignores omega and the priors, which merge in from the defaults)
+  - {name: c16k_d4_b1_rel2_kv_k6, ctx: 16384, delay_scale: 4.0, k: 6, policy: observe, trim_mech: kv}
+  - {name: c8k_d1_b1_rel2_kv_k2, ctx: 8192, delay_scale: 1.0, k: 2, policy: observe, trim_mech: kv}
+  # 3. Yufan's selector with the in-place mechanism
+  - {name: c16k_d4_ours_share03_kv, ctx: 16384, delay_scale: 4.0, k: 16, trim: "share:0.3", trim_mech: kv}
+  # 4. the 8k text control (report value exists; rerun only if time allows)
+  - {name: c8k_d1_ours_rel2_text, ctx: 8192, delay_scale: 1.0, k: 8, trim_eager: true}

@@ -365,6 +365,8 @@ class KVManager:
         self.evictions: Counter[str] = Counter()
         self.give_ups = self.wasted_saves = self.restores = self.restore_failed = self.resolved = 0
         self.shrink_fast = 0
+        self.trimmed_tokens = 0          # selective KV (X24): tokens deleted in place by trim ops
+        self.trim_refused = 0
         self.overflows = self.purges_seen = self.truncated = self.tokenize_fallbacks = self.expiries = 0
         self.recompute_tokens = self.admitted = self.max_agents = self.max_U = self.recon_errors = 0
         self.infeasible: list[str] = []
@@ -1373,6 +1375,46 @@ class KVManager:
         finally:
             a.proactive = False
 
+    async def trim(self, slot: int, ranges: list[tuple[int, int]]) -> SlotOpResult | None:
+        """Selective KV (X24): delete token ranges from an agent's own resident slot in place
+        (patched server's trim, no recompute). Called by the agent right after its response and
+        before tool_start, so the slot is IDLE and no victim rule can pick it (tool is None and
+        the agent is not waiting). A manager op like the others: busy for I4, logged as kv_op,
+        and the ledger takes the server's own remaining count. None: refused (not resident)."""
+        sk = self.slots.get(slot)
+        a = self.agent_for(slot)
+        if sk is None or a is None or sk.owner != a.task_id:
+            return None
+        async with self._lock:
+            if sk.busy or sk.req_out or sk.state not in (IDLE, READY) or sk.s <= 0 or a.img_path is not None:
+                self.trim_refused += 1
+                return None
+            n = sum(b - x for x, b in ranges)
+            sk.busy, sk.op, sk.op_failed, sk.pending_free = True, "trim", False, n
+            box: list[SlotOpResult] = []
+            await asyncio.shield(self._run_op(sk, self._op_trim(sk, a, ranges, box)))
+        return box[0] if box else None
+
+    async def _op_trim(self, sk: SlotKV, a: AgentKV, ranges: list[tuple[int, int]], box: list) -> None:
+        prev, s0 = sk.state, sk.s
+        n = sum(b - x for x, b in ranges)
+        r = await self.ctl.slot_trim(sk.slot, ranges)
+        box.append(r)
+        self._log_op(sk, r, "trim", None, freed=r.tokens if r.ok else 0)
+        if r.timeout or r.status == 0:
+            self._to_unknown(sk, s0, "trim", None, None)
+            return
+        if not r.ok:
+            self._set(sk, prev, reason="trim_failed")
+            return
+        if r.tokens != n or r.left != s0 - n:   # the ledger had the slot's size wrong
+            self._recon(sk, "op", s0 - n, r.left, "trim_mismatch")
+        self.trimmed_tokens += r.tokens
+        self._stats[a.task_id]["trimmed_tokens"] = self._stats[a.task_id].get("trimmed_tokens", 0) + r.tokens
+        a.last_s = r.left                        # the next response's cache_n is measured against this
+        a.R_hat = self._R_hat(a.profile, a.n_req, r.left)
+        self._set(sk, prev, s=r.left, reason="trim")
+
     async def _prefetch(self, a: AgentKV) -> None:
         """clairvoyant_pf: restore shortly before the true tool end, if the full gate allows. The
         restore acts as the priority-0 request it precedes: it never takes cells ahead of a queued
@@ -1665,6 +1707,7 @@ class KVManager:
             "admitted": self.admitted, "max_agents": self.max_agents,
             "give_ups": self.give_ups, "evictions": dict(self.evictions), "wasted_saves": self.wasted_saves,
             "shrink_fast": self.shrink_fast,
+            "trimmed_tokens": self.trimmed_tokens, "trim_refused": self.trim_refused,
             "restores": self.restores, "restore_failed": self.restore_failed, "unknown_resolved": self.resolved,
             "ops": self.op_stats, "op_reasons": dict(self.op_reasons),
             "op_server_s": round(self.op_server_s, 3), "op_wall_s": round(self.op_wall_s, 3),
@@ -1699,6 +1742,12 @@ class ManagedLLM:
 
     async def close(self) -> None:
         await self.base.close()
+
+    async def tokenize_pieces(self, text: str) -> list[tuple[int, bytes]]:
+        return await self.kvm.ctl.tokenize_pieces(text)
+
+    async def slot_trim(self, slot: int, ranges: list[tuple[int, int]]) -> SlotOpResult | None:
+        return await self.kvm.trim(slot, ranges)
 
     async def generate(self, prompt: str | list[int], n_predict: int, stop: list[str], slot: int = -1,
                        ignore_eos: bool = False) -> LLMResult:
