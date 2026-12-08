@@ -6,6 +6,7 @@ Writes into <exp>/figures/:
   sweep_*.png     throughput / tail latency / peak memory / quality vs. the swept knob
   timeline_*.png  per-run memory, queue length and in-flight requests over time
   context_*.png   per-request prompt length vs. latency (context growth effect)
+  fragmentation.png  where each run's KV pool x time went (metrics/fragmentation.py)
 """
 from __future__ import annotations
 
@@ -129,6 +130,65 @@ def plot_context(run_dir: Path, out: Path) -> None:
     plt.close(fig)
 
 
+# Fixed order = block order in the bar. Hues are the dataviz reference palette, slots 1-7.
+FRAG_PARTS = [
+    ("active", "in use by a running request", "#257de0", "white"),
+    ("reserve_slack", "reserved, not used", "#f47230", "#191919"),
+    ("idle_tool", "held, owner in a tool call", "#00b894", "#191919"),
+    ("idle_queued", "held, owner waiting to run", "#f2a600", "#191919"),
+    ("idle_other", "held, stale", "#ee7fac", "#191919"),
+    ("free_queued", "free while requests wait", "#008a17", "white"),
+    ("free_no_demand", "free, nothing waiting", "#6a4ce2", "white"),
+]
+
+
+def plot_fragmentation(exp: Path, out: Path) -> None:
+    """One segmented bar per run: shares of kv_budget x makespan. Always recomputed from
+    the event logs, so it also covers runs summarized before the metric existed."""
+    from agentserve.metrics.system import summarize_run
+
+    rows = []
+    for d in sorted(exp.iterdir()):
+        if (d / "tasks.jsonl").exists() and (d / "meta.json").exists():
+            s = summarize_run(d)
+            if "frag_active_pct" in s:
+                rows.append((d.name.replace("scheduler=", "").replace("__seed=", " s"), s))
+    if not rows:
+        return
+    ink, ink2 = "#191919", "#666666"
+    h = 1.25 + 0.42 * len(rows)                      # inches: 0.85 header, 0.4 x axis
+    fig = plt.figure(figsize=(11, h))
+    left = min(0.4, 0.03 + 0.0062 * max(len(n) for n, _ in rows))  # room for the run names
+    ax = fig.add_axes((left, 0.4 / h, 0.74 - left, 1 - 1.25 / h))
+    for y, (name, s) in enumerate(rows):
+        left = 0.0
+        for key, _, color, text in FRAG_PARTS:
+            w = s[f"frag_{key}_pct"]
+            if w > 0:
+                ax.barh(y, w, left=left, height=0.56, color=color, edgecolor="white", linewidth=2)
+                if w >= 5:
+                    ax.text(left + 0.8, y, f"{w:.0f}%", va="center", ha="left", fontsize=8, color=text)
+            left += w
+        note = f"{100 * s['failure_rate']:.0f}% failed"
+        if "gpu_recompute_pct_of_service" in s:
+            note += f"  ·  {s['gpu_recompute_pct_of_service']:.0f}% of GPU time recomputing"
+        ax.text(101, y, note, va="center", ha="left", fontsize=8, color=ink2)
+    ax.set_yticks(range(len(rows)), [n for n, _ in rows], fontsize=8, color=ink)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("share of KV pool x run time (%)", fontsize=9, color=ink2)
+    ax.tick_params(axis="x", labelsize=8, colors=ink2, length=0)
+    ax.tick_params(axis="y", length=0)
+    for side in ("top", "right", "left", "bottom"):
+        ax.spines[side].set_visible(False)
+    ax.set_ylim(len(rows) - 0.5, -0.5)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for _, _, c, _ in FRAG_PARTS]
+    fig.legend(handles, [label for _, label, _, _ in FRAG_PARTS], loc="upper left", ncol=4, fontsize=8,
+               frameon=False, bbox_to_anchor=(0.01, 1 - 0.3 / h), labelcolor=ink)
+    fig.text(0.02, 1 - 0.2 / h, f"Where the KV pool went: {exp.name}", fontsize=10, color=ink, va="center")
+    fig.savefig(out, dpi=130, facecolor="white")
+    plt.close(fig)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("exp_dir")
@@ -149,6 +209,7 @@ def main() -> None:
     for run in df.run:
         plot_timeline(exp / run, figs / f"timeline_{run}.png")
         plot_context(exp / run, figs / f"context_{run}.png")
+    plot_fragmentation(exp, figs / "fragmentation.png")
     print(f"figures -> {figs}")
 
 

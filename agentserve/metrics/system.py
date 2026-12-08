@@ -145,6 +145,8 @@ def summarize_run(run_dir: Path | str) -> dict[str, Any]:
         meta_p = Path(run_dir) / "meta.json"
         caps = json.loads(meta_p.read_text()).get("capabilities", {}) if meta_p.exists() else {}
         out.update(waste_summary(ev, caps.get("kv_budget_tokens"), makespan))
+        from agentserve.metrics.fragmentation import fragmentation_summary
+        out.update(fragmentation_summary(ev, caps.get("kv_budget_tokens"), tasks.t_arrive.min(), tasks.t_done.max()))
     if not mon.empty:
         for col in ("kv_used_est", "kv_active_proj", "paused", "in_tool", "server_purges", "kv_tokens_used"):
             if col in mon and not mon[col].dropna().empty:

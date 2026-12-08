@@ -334,7 +334,7 @@ class Scheduler:
         self.events.emit("chunk_done", request_id=req.request_id, task_id=req.task_id, chunk=len(item.chunks) - 1,
                          slot=res.slot, status=res.status, prompt_tokens=res.prompt_tokens,
                          cached_tokens=res.cached_tokens, completion_tokens=res.completion_tokens,
-                         exec_s=exec_s, finish_reason=res.finish_reason)
+                         exec_s=exec_s, finish_reason=res.finish_reason, kv_proj=item.kv_proj)
 
         stop_hit = next((s for s in req.stop if s in item.generated), None)
         if stop_hit is not None:
