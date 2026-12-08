@@ -1,0 +1,10 @@
+# L0 model: pure data. Fixed across all main comparisons.
+name: qwen2.5-1.5b-instruct
+path: models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+hf_repo: Qwen/Qwen2.5-1.5B-Instruct-GGUF
+hf_file: qwen2.5-1.5b-instruct-q4_k_m.gguf
+sha256: 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+quant: Q4_K_M
+n_ctx_train: 32768
+# 28 layers x 2 (K,V) x 2 KV heads x 128 head_dim x 2 bytes (f16 cache)
+kv_bytes_per_token: 28672
