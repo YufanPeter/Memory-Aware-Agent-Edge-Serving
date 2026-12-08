@@ -28,11 +28,16 @@ class Backend(ABC):
         """Run one request to completion. Must never raise for request-level
         failures; report them via GenerationResult.status instead."""
 
+    async def count_prompt_tokens(self, req: GenerationRequest) -> int | None:
+        """Exact number of tokens `req`'s prompt (messages + prefix) will occupy, without
+        running it; None if the runtime cannot tell (capability: token_count)."""
+        return None
+
     def capabilities(self) -> dict[str, Any]:
         """What this runtime exposes, so schedulers/monitors can degrade gracefully.
         Keys: max_concurrency (= number of slots), kv_budget_tokens, prefix_cache,
         continuation (honours GenerationRequest.prefix), slot_control (slot pin/erase),
-        slot_save (save/restore), kv_metrics, pid."""
+        slot_save (save/restore), token_count (count_prompt_tokens), kv_metrics, pid."""
         return {}
 
     # -- optional slot control (capabilities: slot_control / slot_save) --------

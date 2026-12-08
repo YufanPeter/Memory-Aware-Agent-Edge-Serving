@@ -139,6 +139,9 @@ def summarize_run(run_dir: Path | str) -> dict[str, Any]:
             out["policy_overhead_us_per_decision"] = float(row.get("policy_overhead_s", 0)) * 1e6 / max(1, row.get("decisions", 1))
             if pd.notna(row.get("blocked_decisions")):
                 out["mem_blocked_decisions"] = float(row["blocked_decisions"])
+            for k in ("headroom_mean", "under_projection_max"):  # mem_aware: margin actually applied
+                if pd.notna(row.get(k)):
+                    out[k] = float(row[k])
             if isinstance(row.get("retention"), dict):
                 out.update({f"retention_{k}": v for k, v in row["retention"].items()})
         from agentserve.metrics.waste import waste_summary

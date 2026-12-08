@@ -10,12 +10,17 @@ Mimics the llama.cpp behaviour measured on the real server:
 - `GenerationRequest.prefix` is continued, so chunked generation works;
 - slot erase/save/restore are supported.
 
-Tokens are characters / `chars_per_token`. The reply for agent step k is
-`script[k]`, padded with spaces to `completion_tokens` tokens.
+Tokens are characters / `chars_per_token`. With `token_skew` s > 0 each task's text
+tokenizes at its own density, chars_per_token x (1 + u), u fixed per task in [-s, s]:
+real prompts differ like this, which is what makes a character-based estimate of a
+prompt's tokens wrong by a per-task bias. The reply for agent step k is
+`script[k]`, padded with spaces to `completion_tokens` tokens; with
+`ignore_eos` it is exactly `max_tokens` tokens of filler.
 """
 from __future__ import annotations
 
 import asyncio
+import zlib
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +36,7 @@ class _Slot:
     last_used: float = 0.0
     failed: bool = False
     reserved: int = 0        # tokens an active request will occupy (prompt + output)
+    skew: float = 1.0        # chars-per-token factor of the task whose text this is
 
 
 def _common_prefix(a: str, b: str) -> int:
@@ -56,6 +62,7 @@ class FakeBackend(Backend):
         completion_tokens: int = 32,
         swap_tok_s: float = 200000.0,
         time_scale: float = 1.0,
+        token_skew: float = 0.0,
         **kw: Any,
     ) -> None:
         super().__init__(model or {"name": "fake"}, **kw)
@@ -63,6 +70,7 @@ class FakeBackend(Backend):
             max_concurrency=max_concurrency, kv_budget_tokens=kv_budget_tokens,
             prefill_tok_s=prefill_tok_s, decode_tok_s=decode_tok_s, contention=contention,
             completion_tokens=completion_tokens, swap_tok_s=swap_tok_s, time_scale=time_scale,
+            token_skew=token_skew,
         )
         self.script = script or [
             "Thought: I should look this up.\nAction: search[Example]",
@@ -71,16 +79,23 @@ class FakeBackend(Backend):
         self.cpt = chars_per_token
         self.slots = [_Slot() for _ in range(max_concurrency)]
         self.saved: dict[str, str] = {}
+        self.saved_skew: dict[str, float] = {}
         self._pick_lock = asyncio.Lock()
         self.n_purged = 0
 
     # -- helpers ----------------------------------------------------------------
 
-    def _tok(self, s: str) -> int:
-        return int(len(s) / self.cpt)
+    def _tok(self, s: str, skew: float = 1.0) -> int:
+        return int(len(s) / (self.cpt * skew))
+
+    def _skew(self, task_id: str) -> float:
+        if not self.params["token_skew"]:
+            return 1.0
+        u = zlib.crc32(task_id.encode()) / 0xFFFFFFFF * 2 - 1
+        return 1.0 + self.params["token_skew"] * u
 
     def _used(self) -> int:
-        return sum(max(self._tok(s.content), s.reserved if s.active else 0) for s in self.slots)
+        return sum(max(self._tok(s.content, s.skew), s.reserved if s.active else 0) for s in self.slots)
 
     @staticmethod
     def _render(messages: list[dict[str, str]]) -> str:
@@ -106,20 +121,29 @@ class FakeBackend(Backend):
 
     # -- generation -----------------------------------------------------------------
 
+    async def count_prompt_tokens(self, req: GenerationRequest) -> int | None:
+        return self._tok(self._render(req.messages) + req.prefix, self._skew(req.task_id))
+
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         p = self.params
         res = GenerationResult(request_id=req.request_id, t_send=self.clock.now())
         prompt = self._render(req.messages) + req.prefix
         target = self.script[min(req.step, len(self.script) - 1)]
-        total_chars = max(len(target), int(p["completion_tokens"] * self.cpt))
+        skew = self._skew(req.task_id)
+        cpt = self.cpt * skew
+
+        def tok(s: str) -> int:
+            return self._tok(s, skew)
+
+        total_chars = max(len(target), int(p["completion_tokens"] * cpt))
         full = target.ljust(total_chars)
         done_chars = len(req.prefix)
-        n_out = max(0, min(req.max_tokens, self._tok(full[done_chars:]) or (1 if done_chars < len(full) else 0)))
-        out_text = full[done_chars: done_chars + int(n_out * self.cpt)]
+        n_out = max(0, min(req.max_tokens, tok(full[done_chars:]) or (1 if done_chars < len(full) else 0)))
+        out_text = full[done_chars: done_chars + int(n_out * cpt)]
         finish = "stop" if done_chars + len(out_text) >= len(full) else "length"
         if req.ignore_eos:  # fixed-length output: exactly max_tokens of filler
             n_out, finish = req.max_tokens, "length"
-            out_text = "~" * int(n_out * self.cpt)
+            out_text = "~" * int(n_out * cpt)
 
         async with self._pick_lock:
             sid = req.slot if req.slot is not None else self._choose_slot(prompt)
@@ -130,11 +154,11 @@ class FakeBackend(Backend):
             slot = self.slots[sid]
             cached_chars = _common_prefix(slot.content, prompt)
             # the slot's old content beyond the shared prefix is dropped
-            slot.content = slot.content[:cached_chars]
-            need = self._tok(prompt) - self._tok(slot.content) + n_out
+            slot.content, slot.skew = slot.content[:cached_chars], skew
+            need = tok(prompt) - tok(slot.content) + n_out
             ok = self._make_room(need, sid)
             slot.active, slot.failed = True, False
-            slot.reserved = self._tok(prompt) + n_out
+            slot.reserved = tok(prompt) + n_out
             if not ok:
                 # Active requests do not fit: the real server fails every in-flight request.
                 for s in self.slots:
@@ -146,8 +170,8 @@ class FakeBackend(Backend):
                 raise _Overflow
             n_active = sum(s.active for s in self.slots)
             slow = 1.0 + p["contention"] * (n_active - 1)
-            cached = self._tok(prompt[:cached_chars])
-            new_prompt = self._tok(prompt) - cached
+            cached = tok(prompt[:cached_chars])
+            new_prompt = tok(prompt) - cached
             prefill = new_prompt / p["prefill_tok_s"] * slow * p["time_scale"]
             await asyncio.sleep(prefill)
             if slot.failed:
@@ -168,7 +192,7 @@ class FakeBackend(Backend):
             slot.active, slot.reserved = False, 0
             slot.last_used = self.clock.now()
         res.text = out_text
-        res.prompt_tokens, res.cached_tokens, res.completion_tokens = self._tok(prompt), cached, n_out
+        res.prompt_tokens, res.cached_tokens, res.completion_tokens = tok(prompt), cached, n_out
         res.prefill_ms, res.decode_ms = prefill * 1e3, decode * 1e3
         res.finish_reason = finish
         res.t_done = self.clock.now()
@@ -182,32 +206,34 @@ class FakeBackend(Backend):
         return d * 1e3
 
     async def slot_erase(self, slot: int) -> dict[str, Any]:
-        n = self._tok(self.slots[slot].content)
+        n = self._tok(self.slots[slot].content, self.slots[slot].skew)
         self.slots[slot].content = ""
         return {"tokens": n, "ms": 0.0}
 
     async def slot_save(self, slot: int, name: str) -> dict[str, Any]:
-        content = self.slots[slot].content
-        self.saved[name] = content
-        ms = await self._swap_sleep(self._tok(content))
-        return {"tokens": self._tok(content), "ms": ms}
+        content, skew = self.slots[slot].content, self.slots[slot].skew
+        self.saved[name], self.saved_skew[name] = content, skew
+        ms = await self._swap_sleep(self._tok(content, skew))
+        return {"tokens": self._tok(content, skew), "ms": ms}
 
     async def slot_restore(self, slot: int, name: str) -> dict[str, Any]:
-        content = self.saved.get(name, "")
-        ms = await self._swap_sleep(self._tok(content))
-        self._make_room(self._tok(content) - self._tok(self.slots[slot].content), slot)
-        self.slots[slot].content = content
-        return {"tokens": self._tok(content), "ms": ms}
+        content, skew = self.saved.get(name, ""), self.saved_skew.get(name, 1.0)
+        ms = await self._swap_sleep(self._tok(content, skew))
+        old = self.slots[slot]
+        self._make_room(self._tok(content, skew) - self._tok(old.content, old.skew), slot)
+        old.content, old.skew = content, skew
+        return {"tokens": self._tok(content, skew), "ms": ms}
 
     async def slot_discard(self, name: str) -> None:
         self.saved.pop(name, None)
+        self.saved_skew.pop(name, None)
 
     def capabilities(self) -> dict[str, Any]:
         return {
             "max_concurrency": self.params["max_concurrency"],
             "kv_budget_tokens": self.params["kv_budget_tokens"],
             "prefix_cache": True, "continuation": True, "slot_control": True, "slot_save": True,
-            "kv_metrics": True, "pid": None,
+            "token_count": True, "kv_metrics": True, "pid": None,
         }
 
     async def probe(self) -> dict[str, Any]:

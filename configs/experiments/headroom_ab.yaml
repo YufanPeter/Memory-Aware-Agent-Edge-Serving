@@ -1,0 +1,12 @@
+# Throughput A/B for the admission headroom on a machine whose speed drifts: the two variants
+# are run interleaved (A B B A, then B A A B) with a raw-speed calibration before and after
+# every run. Driver: experiments/ab_interleaved.py.
+#   A = fixed 10 % headroom, prompt estimated from characters (the baseline)
+#   B = no headroom, prompt counted by the server before queueing
+ref: phase2_memory.yaml
+name: headroom_ab
+seeds: [0, 1]
+sweep:
+  scheduler:
+    - {ref: schedulers/mem_aware.yaml, name: A-h0.10-chars, order: fcfs, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/mem_aware.yaml, name: B-h0.00-exact, order: fcfs, retention: {type: lru, mode: swap}, headroom: 0.0, prompt_est: exact}

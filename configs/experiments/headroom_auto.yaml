@@ -1,0 +1,14 @@
+# Fixed vs. automatic admission headroom on the real server: phase2_memory's workload
+# (HotpotQA agents with long contexts in a 6144-token pool), swap retention.
+# headroom_auto_fake.yaml is the simulated counterpart and also shows what no headroom does.
+ref: phase2_memory.yaml
+name: headroom_auto
+seeds: [0, 1, 2]
+sweep:
+  scheduler:
+    - {ref: schedulers/mem_aware.yaml, name: h0.10-chars, order: fcfs, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/mem_aware.yaml, name: h0.10-incr, order: fcfs, retention: {type: lru, mode: swap}, prompt_est: incremental}
+    - {ref: schedulers/mem_aware.yaml, name: auto-incr, order: fcfs, retention: {type: lru, mode: swap}, headroom: auto, prompt_est: incremental}
+    # prompt counted by the server's /tokenize before queueing: no estimate left to be wrong
+    - {ref: schedulers/mem_aware.yaml, name: h0.00-exact, order: fcfs, retention: {type: lru, mode: swap}, headroom: 0.0, prompt_est: exact}
+    - {ref: schedulers/mem_aware.yaml, name: auto-exact, order: fcfs, retention: {type: lru, mode: swap}, headroom: auto, prompt_est: exact}

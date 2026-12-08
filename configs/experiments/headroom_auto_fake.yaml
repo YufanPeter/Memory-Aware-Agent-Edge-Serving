@@ -1,0 +1,18 @@
+# Fixed vs. automatic admission headroom (mem_aware `headroom: auto`) and the incremental
+# prompt estimate, on the simulated S4 idle-heavy fleet. `token_skew` makes each agent's text
+# tokenize 15 % denser or sparser than average (real runs: prompts were up to 17 % off the
+# character-based estimate), so projections are wrong the way they are on a real server.
+ref: s4_fleet_idle_fake.yaml
+name: headroom_auto_fake
+backend: {token_skew: 0.15}
+seeds: [0, 1, 2]
+sweep:
+  workload.arrival.rate: [1.54]
+  scheduler:
+    - {ref: schedulers/mem_aware.yaml, name: h0.10-chars, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/mem_aware.yaml, name: h0.00-chars, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}, headroom: 0.0}
+    - {ref: schedulers/mem_aware.yaml, name: h0.00-incr, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}, headroom: 0.0, prompt_est: incremental}
+    - {ref: schedulers/mem_aware.yaml, name: auto-chars, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}, headroom: auto}
+    - {ref: schedulers/mem_aware.yaml, name: auto-incr, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}, headroom: auto, prompt_est: incremental}
+    - {ref: schedulers/mem_aware.yaml, name: h0.00-exact, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}, headroom: 0.0, prompt_est: exact}
+    - {ref: schedulers/mem_aware.yaml, name: auto-exact, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}, headroom: auto, prompt_est: exact}

@@ -35,6 +35,8 @@ class Estimators:
     def _chars(req: GenerationRequest) -> int:
         return sum(len(m["content"]) for m in req.messages) + len(req.prefix)
 
+    chars = _chars
+
     def prompt_tokens(self, req: GenerationRequest) -> int:
         return int(self._chars(req) / self.chars_per_token.value) + self.msg_overhead * len(req.messages)
 

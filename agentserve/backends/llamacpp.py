@@ -182,6 +182,20 @@ class LlamaCppBackend(Backend):
             self._templates.popitem(last=False)
         return prompt
 
+    async def count_prompt_tokens(self, req: GenerationRequest) -> int | None:
+        """/tokenize on the prompt /completion would get, with the flags /completion uses
+        for a string prompt (special tokens added and parsed). About 1-2 ms, and it does
+        not wait behind running generations."""
+        assert self._client is not None, "backend not started"
+        try:
+            prompt = await self._render(req.messages) + req.prefix
+            r = await self._client.post(
+                "/tokenize", json={"content": prompt, "add_special": True, "parse_special": True})
+            r.raise_for_status()
+            return len(r.json()["tokens"])
+        except (httpx.HTTPError, json.JSONDecodeError, KeyError):
+            return None
+
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         assert self._client is not None, "backend not started"
         res = GenerationResult(request_id=req.request_id)
@@ -279,6 +293,7 @@ class LlamaCppBackend(Backend):
             "continuation": True,
             "slot_control": True,
             "slot_save": True,
+            "token_count": True,
             "kv_metrics": False,  # this llama.cpp build exposes no KV-usage gauge
             "pid": self.pid(),
         }

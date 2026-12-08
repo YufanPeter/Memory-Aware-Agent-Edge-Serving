@@ -12,6 +12,7 @@ Whether its KV survives the pause is up to the KV retention policy.
 
 Policies implement only small hooks:
   priority(item)    -> sort key, smallest first           (default: FIFO)
+  on_chunk(item, result) -> observe every finished chunk  (default: nothing)
   quantum_for(item) -> tokens for the next chunk or None   (default: self.quantum)
   pick_next()       -> override for admission rules (e.g. memory-aware)
   admit_task / task_done -> task-level hooks
@@ -54,6 +55,7 @@ class QueueItem:
     dispatch_mark: int = 0             # global dispatch counter when requeued
     prompt_est: int = 0
     kv_proj: int = 0                   # projected KV while the current chunk runs
+    est_kind: str = "chars"            # how prompt_est was obtained: chars | incremental | exact
     chunk_tokens: int = 0
     slot: int | None = None
 
@@ -70,6 +72,7 @@ class Scheduler:
         retention: dict[str, Any] | None = None,
         max_active_tasks: int | None = None,
         aging_s: float | None = None,
+        prompt_est: str = "chars",
         **params: Any,
     ) -> None:
         self.backend = backend
@@ -79,14 +82,18 @@ class Scheduler:
         self.quantum = quantum
         self.max_active_tasks = max_active_tasks
         self.aging_s = aging_s
+        if prompt_est not in ("chars", "incremental", "exact"):
+            raise ValueError(f"prompt_est must be 'chars', 'incremental' or 'exact', got {prompt_est!r}")
+        self.prompt_est = prompt_est
         self.params = dict(max_concurrency=max_concurrency, quantum=quantum, retention=retention,
-                           max_active_tasks=max_active_tasks, aging_s=aging_s, **params)
+                           max_active_tasks=max_active_tasks, aging_s=aging_s, prompt_est=prompt_est, **params)
         self.queue: list[QueueItem] = []
         self.inflight: dict[str, QueueItem] = {}
         self.active_tasks: set[str] = set()
         self.task_arrival: dict[str, float] = {}
         self.task_service: dict[str, float] = {}
         self.task_ctx_tokens: dict[str, int] = {}   # KV-able context after the task's last step
+        self.task_prompt: dict[str, tuple[int, int, int]] = {}  # last prompt: (chars, messages, exact tokens)
         self.tool_busy: dict[str, tuple[str, float]] = {}
         self.est = Estimators()
         self._seq = itertools.count()
@@ -123,7 +130,9 @@ class Scheduler:
         fut = asyncio.get_running_loop().create_future()
         now = self.clock.now()
         item = QueueItem(req=req, t_enqueue=now, t_ready=now, seq=next(self._seq), future=fut)
-        item.prompt_est = self.est.prompt_tokens(req)
+        item.prompt_est = self.estimate_prompt(item)
+        if self.prompt_est == "exact" and (n := await self._count(req)) is not None:
+            item.prompt_est, item.est_kind = n, "exact"
         self.queue.append(item)
         self.events.emit(
             "request_enqueue", request_id=req.request_id, task_id=req.task_id, step=req.step,
@@ -156,6 +165,9 @@ class Scheduler:
         now = self.clock.now()
         return min(self.queue, key=lambda i: self.effective_priority(i, now))
 
+    def on_chunk(self, item: QueueItem, result: GenerationResult) -> None:
+        pass
+
     def on_complete(self, item: QueueItem, result: GenerationResult) -> None:
         pass
 
@@ -175,6 +187,7 @@ class Scheduler:
         self.active_tasks.discard(spec.task_id)
         self.tool_busy.pop(spec.task_id, None)
         self.task_ctx_tokens.pop(spec.task_id, None)
+        self.task_prompt.pop(spec.task_id, None)
         if self.slots:
             self.slots.task_done(spec.task_id)
         if self.max_active_tasks is not None:
@@ -194,6 +207,35 @@ class Scheduler:
         remaining = max(1, item.req.max_tokens - item.gen_tokens)
         q = self.quantum_for(item)
         return min(q, remaining) if q else remaining
+
+    async def _count(self, req: GenerationRequest) -> int | None:
+        try:
+            return await self.backend.count_prompt_tokens(req)
+        except Exception:  # a failed count must never lose the request: fall back to the estimate
+            return None
+
+    def estimate_prompt(self, item: QueueItem) -> int:
+        """Prompt tokens of the request, without the output generated so far.
+        `chars`: characters / the learned chars-per-token, every time.
+        `incremental`: the exact count once the server has reported it (after the first
+        chunk); before that, the exact size of the task's previous prompt plus an estimate
+        of only what was appended since. A prompt that did not grow (a memory policy
+        rewrote it) falls back to `chars`.
+        `exact`: `generate` asks the backend to count the prompt before queueing it (no
+        guess at all); this is `incremental` wherever the backend cannot count."""
+        req = item.req
+        item.est_kind = "chars"
+        if self.prompt_est != "chars":
+            if item.chunks and item.chunks[0].ok and item.chunks[0].prompt_tokens > 0:
+                item.est_kind = "exact"
+                return item.chunks[0].prompt_tokens
+            if (prev := self.task_prompt.get(req.task_id)) is not None:
+                chars, n_msgs, tokens = prev
+                grown, added = self.est.chars(req) - chars, len(req.messages) - n_msgs
+                if grown >= 0 and added >= 0:
+                    item.est_kind = "incremental"
+                    return tokens + int(grown / self.est.chars_per_token.value) + self.est.msg_overhead * added
+        return self.est.prompt_tokens(req)
 
     def projected_kv(self, item: QueueItem) -> int:
         """KV tokens this item will hold while its next chunk runs."""
@@ -325,6 +367,7 @@ class Scheduler:
         item.service += exec_s
         self.task_service[req.task_id] = self.task_service.get(req.task_id, 0.0) + exec_s
         self.est.observe(creq, res)
+        self.on_chunk(item, res)
         if not first and res.ok:
             item.recompute_tokens += max(0, res.prompt_tokens - res.cached_tokens - 1)
         item.chunks.append(res)
@@ -347,7 +390,7 @@ class Scheduler:
             item.resumed = True
             item.t_ready = self.clock.now()
             item.dispatch_mark = self._dispatches
-            item.prompt_est = self.est.prompt_tokens(req)  # prefix is accounted via gen_tokens
+            item.prompt_est = self.estimate_prompt(item)  # prefix is accounted via gen_tokens
             self.queue.append(item)
         self._wake.set()
 
@@ -375,6 +418,7 @@ class Scheduler:
         reuse_miss = max(0, min(prev_ctx, res.prompt_tokens) - res.cached_tokens) if res.ok and prev_ctx else 0
         if res.ok:
             self.task_ctx_tokens[req.task_id] = res.prompt_tokens + res.completion_tokens
+            self.task_prompt[req.task_id] = (self.est.chars(req), len(req.messages), res.prompt_tokens)
             self.est.observe_output(req, res.completion_tokens)
         self.events.emit(
             "request_done", task_id=req.task_id, step=req.step, tags=req.tags,
