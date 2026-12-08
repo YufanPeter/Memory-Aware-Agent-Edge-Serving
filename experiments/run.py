@@ -35,6 +35,8 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "results"))
     ap.add_argument("--limit", type=int, help="run only the first N points")
     ap.add_argument("--force", action="store_true", help="re-run points that already have results")
+    ap.add_argument("--obs", action="store_true",
+                    help="export live metrics/traces (configs/observability/live.yaml; see docs/observability.md)")
     args = ap.parse_args()
     args.config = Path(args.config).resolve()
     args.out = Path(args.out).resolve()
@@ -44,6 +46,12 @@ def main() -> None:
     for kv in args.set:
         k, _, v = kv.partition("=")
         set_dotted(cfg, k, resolve(yaml.safe_load(v), args.config.parent))
+
+    if args.obs:
+        live = load_config(ROOT / "configs" / "observability" / "live.yaml")
+        cfg["exporters"] = live["exporters"]
+        have = {m.get("type") for m in cfg.get("monitors") or []}
+        cfg["monitors"] = (cfg.get("monitors") or []) + [m for m in live.get("monitors", []) if m["type"] not in have]
 
     points = list(expand_sweep(cfg))[: args.limit]
     root = Path(args.out) / cfg["name"]

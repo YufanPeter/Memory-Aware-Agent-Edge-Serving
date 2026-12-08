@@ -1,0 +1,1438 @@
+{
+ "uid": "agentserve-slo",
+ "title": "agentserve \u00b7 SLO",
+ "description": "SLO attainment, error budgets and burn rates",
+ "tags": [
+  "agentserve"
+ ],
+ "editable": true,
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "5s",
+ "time": {
+  "from": "now-30m",
+  "to": "now"
+ },
+ "timepicker": {},
+ "timezone": "browser",
+ "graphTooltip": 1,
+ "templating": {
+  "list": [
+   {
+    "name": "experiment",
+    "label": "Experiment",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "query": {
+     "query": "label_values(agentserve_run_start_timestamp_seconds, experiment)",
+     "refId": "experiment-var"
+    },
+    "definition": "label_values(agentserve_run_start_timestamp_seconds, experiment)",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "allValue": ".*",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   },
+   {
+    "name": "run",
+    "label": "Run",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "query": {
+     "query": "label_values(agentserve_run_start_timestamp_seconds{experiment=~\"$experiment\"}, run)",
+     "refId": "run-var"
+    },
+    "definition": "label_values(agentserve_run_start_timestamp_seconds{experiment=~\"$experiment\"}, run)",
+    "refresh": 2,
+    "sort": 2,
+    "multi": true,
+    "includeAll": true,
+    "allValue": ".*",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "title": "agentserve",
+   "type": "dashboards",
+   "tags": [
+    "agentserve"
+   ],
+   "asDropdown": false,
+   "includeVars": true,
+   "keepTime": true
+  }
+ ],
+ "panels": [
+  {
+   "type": "text",
+   "title": "Service level objectives",
+   "options": {
+    "mode": "markdown",
+    "content": "| SLO | objective | target |\n|---|---|---|\n| `task_latency` | 95% of finished agent tasks complete within 60 s of arrival | 0.95 |\n| `request_ttft` | 90% of LLM requests get their first token within 5 s of dispatch | 0.9 |\n| `queue_wait` | 90% of LLM requests are dispatched within 5 s of being enqueued | 0.9 |\n| `task_success` | 99% of agent tasks produce an answer (no llm_error / timeout / error) | 0.99 |\n| `no_ctx_overflow` | 99.9% of LLM requests do not fail with a KV / context overflow | 0.999 |\n\nAttainment and budget are **run-level** (cumulative over the run, as of the end of the time range). Burn rate = error rate / error budget over sliding windows; > 1 means the budget would be exhausted. Edit `configs/observability/slo.yaml`, then run `deploy/observability/gen.py`."
+   },
+   "id": 1,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 14,
+    "h": 8
+   }
+  },
+  {
+   "type": "table",
+   "title": "Firing SLO alerts",
+   "description": "Multi-window burn-rate alerts from Prometheus rules (live runs only).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "ALERTS{alertstate=\"firing\", slo!=\"\"}",
+     "legendFormat": "__auto",
+     "range": false,
+     "instant": true,
+     "exemplar": false,
+     "format": "table"
+    }
+   ],
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "Value": true,
+       "__name__": true,
+       "alertstate": true
+      }
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    }
+   },
+   "id": 2,
+   "gridPos": {
+    "x": 14,
+    "y": 0,
+    "w": 10,
+    "h": 8
+   }
+  },
+  {
+   "type": "row",
+   "title": "task_latency \u2014 95% of finished agent tasks complete within 60 s of arrival",
+   "id": 3,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "bargauge",
+   "title": "Attainment (run)",
+   "description": "Share of good events in the run; target 0.95.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(sum by (run, policy) (last_over_time(agentserve_task_latency_seconds_bucket{outcome=\"finished\",le=\"60.0\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_task_latency_seconds_count{outcome=\"finished\",run=~\"$run\"}[$__range])))",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 0.95
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "min": 0.8999999999999999,
+     "max": 1,
+     "decimals": 2
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 4,
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 8,
+    "h": 7
+   }
+  },
+  {
+   "type": "bargauge",
+   "title": "Error budget remaining (run)",
+   "description": "1 - consumed error budget. Negative = SLO violated.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (1 - (sum by (run, policy) (last_over_time(agentserve_task_latency_seconds_bucket{outcome=\"finished\",le=\"60.0\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_task_latency_seconds_count{outcome=\"finished\",run=~\"$run\"}[$__range])))) / 0.05)",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0
+       },
+       {
+        "color": "green",
+        "value": 0.5
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "max": 1,
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 5,
+   "gridPos": {
+    "x": 8,
+    "y": 9,
+    "w": 6,
+    "h": 7
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Burn rate",
+   "description": "Error rate relative to budget; dashed lines = alert factors.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_task_latency_seconds_bucket{outcome=\"finished\",le=\"60.0\",run=~\"$run\"}[1m])) / sum by (run, policy) (rate(agentserve_task_latency_seconds_count{outcome=\"finished\",run=~\"$run\"}[1m])))) / 0.05",
+     "legendFormat": "{{policy} \u00b7 {run}} 1m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_task_latency_seconds_bucket{outcome=\"finished\",le=\"60.0\",run=~\"$run\"}[5m])) / sum by (run, policy) (rate(agentserve_task_latency_seconds_count{outcome=\"finished\",run=~\"$run\"}[5m])))) / 0.05",
+     "legendFormat": "{{policy} \u00b7 {run}} 5m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_task_latency_seconds_bucket{outcome=\"finished\",le=\"60.0\",run=~\"$run\"}[15m])) / sum by (run, policy) (rate(agentserve_task_latency_seconds_count{outcome=\"finished\",run=~\"$run\"}[15m])))) / 0.05",
+     "legendFormat": "{{policy} \u00b7 {run}} 15m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "x",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 3.0
+       },
+       {
+        "color": "red",
+        "value": 10.0
+       }
+      ]
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 6,
+   "gridPos": {
+    "x": 14,
+    "y": 9,
+    "w": 10,
+    "h": 7
+   }
+  },
+  {
+   "type": "row",
+   "title": "request_ttft \u2014 90% of LLM requests get their first token within 5 s of dispatch",
+   "id": 7,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "bargauge",
+   "title": "Attainment (run)",
+   "description": "Share of good events in the run; target 0.9.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(sum by (run, policy) (last_over_time(agentserve_request_ttft_seconds_bucket{le=\"5.0\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_request_ttft_seconds_count{run=~\"$run\"}[$__range])))",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 0.9
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "min": 0.8,
+     "max": 1,
+     "decimals": 2
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 8,
+   "gridPos": {
+    "x": 0,
+    "y": 17,
+    "w": 8,
+    "h": 7
+   }
+  },
+  {
+   "type": "bargauge",
+   "title": "Error budget remaining (run)",
+   "description": "1 - consumed error budget. Negative = SLO violated.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (1 - (sum by (run, policy) (last_over_time(agentserve_request_ttft_seconds_bucket{le=\"5.0\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_request_ttft_seconds_count{run=~\"$run\"}[$__range])))) / 0.1)",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0
+       },
+       {
+        "color": "green",
+        "value": 0.5
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "max": 1,
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 9,
+   "gridPos": {
+    "x": 8,
+    "y": 17,
+    "w": 6,
+    "h": 7
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Burn rate",
+   "description": "Error rate relative to budget; dashed lines = alert factors.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_request_ttft_seconds_bucket{le=\"5.0\",run=~\"$run\"}[1m])) / sum by (run, policy) (rate(agentserve_request_ttft_seconds_count{run=~\"$run\"}[1m])))) / 0.1",
+     "legendFormat": "{{policy} \u00b7 {run}} 1m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_request_ttft_seconds_bucket{le=\"5.0\",run=~\"$run\"}[5m])) / sum by (run, policy) (rate(agentserve_request_ttft_seconds_count{run=~\"$run\"}[5m])))) / 0.1",
+     "legendFormat": "{{policy} \u00b7 {run}} 5m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_request_ttft_seconds_bucket{le=\"5.0\",run=~\"$run\"}[15m])) / sum by (run, policy) (rate(agentserve_request_ttft_seconds_count{run=~\"$run\"}[15m])))) / 0.1",
+     "legendFormat": "{{policy} \u00b7 {run}} 15m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "x",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 3.0
+       },
+       {
+        "color": "red",
+        "value": 10.0
+       }
+      ]
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 10,
+   "gridPos": {
+    "x": 14,
+    "y": 17,
+    "w": 10,
+    "h": 7
+   }
+  },
+  {
+   "type": "row",
+   "title": "queue_wait \u2014 90% of LLM requests are dispatched within 5 s of being enqueued",
+   "id": 11,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "bargauge",
+   "title": "Attainment (run)",
+   "description": "Share of good events in the run; target 0.9.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(sum by (run, policy) (last_over_time(agentserve_request_queue_wait_seconds_bucket{le=\"5.0\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_request_queue_wait_seconds_count{run=~\"$run\"}[$__range])))",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 0.9
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "min": 0.8,
+     "max": 1,
+     "decimals": 2
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 12,
+   "gridPos": {
+    "x": 0,
+    "y": 25,
+    "w": 8,
+    "h": 7
+   }
+  },
+  {
+   "type": "bargauge",
+   "title": "Error budget remaining (run)",
+   "description": "1 - consumed error budget. Negative = SLO violated.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (1 - (sum by (run, policy) (last_over_time(agentserve_request_queue_wait_seconds_bucket{le=\"5.0\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_request_queue_wait_seconds_count{run=~\"$run\"}[$__range])))) / 0.1)",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0
+       },
+       {
+        "color": "green",
+        "value": 0.5
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "max": 1,
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 13,
+   "gridPos": {
+    "x": 8,
+    "y": 25,
+    "w": 6,
+    "h": 7
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Burn rate",
+   "description": "Error rate relative to budget; dashed lines = alert factors.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_request_queue_wait_seconds_bucket{le=\"5.0\",run=~\"$run\"}[1m])) / sum by (run, policy) (rate(agentserve_request_queue_wait_seconds_count{run=~\"$run\"}[1m])))) / 0.1",
+     "legendFormat": "{{policy} \u00b7 {run}} 1m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_request_queue_wait_seconds_bucket{le=\"5.0\",run=~\"$run\"}[5m])) / sum by (run, policy) (rate(agentserve_request_queue_wait_seconds_count{run=~\"$run\"}[5m])))) / 0.1",
+     "legendFormat": "{{policy} \u00b7 {run}} 5m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_request_queue_wait_seconds_bucket{le=\"5.0\",run=~\"$run\"}[15m])) / sum by (run, policy) (rate(agentserve_request_queue_wait_seconds_count{run=~\"$run\"}[15m])))) / 0.1",
+     "legendFormat": "{{policy} \u00b7 {run}} 15m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "x",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 3.0
+       },
+       {
+        "color": "red",
+        "value": 10.0
+       }
+      ]
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 14,
+   "gridPos": {
+    "x": 14,
+    "y": 25,
+    "w": 10,
+    "h": 7
+   }
+  },
+  {
+   "type": "row",
+   "title": "task_success \u2014 99% of agent tasks produce an answer (no llm_error / timeout / error)",
+   "id": 15,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 32,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "bargauge",
+   "title": "Attainment (run)",
+   "description": "Share of good events in the run; target 0.99.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(sum by (run, policy) (last_over_time(agentserve_tasks_finished_total{outcome=\"finished\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_tasks_finished_total{run=~\"$run\"}[$__range])))",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 0.99
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "min": 0.98,
+     "max": 1,
+     "decimals": 2
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 16,
+   "gridPos": {
+    "x": 0,
+    "y": 33,
+    "w": 8,
+    "h": 7
+   }
+  },
+  {
+   "type": "bargauge",
+   "title": "Error budget remaining (run)",
+   "description": "1 - consumed error budget. Negative = SLO violated.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (1 - (sum by (run, policy) (last_over_time(agentserve_tasks_finished_total{outcome=\"finished\",run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_tasks_finished_total{run=~\"$run\"}[$__range])))) / 0.01)",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0
+       },
+       {
+        "color": "green",
+        "value": 0.5
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "max": 1,
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 17,
+   "gridPos": {
+    "x": 8,
+    "y": 33,
+    "w": 6,
+    "h": 7
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Burn rate",
+   "description": "Error rate relative to budget; dashed lines = alert factors.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_tasks_finished_total{outcome=\"finished\",run=~\"$run\"}[1m])) / sum by (run, policy) (rate(agentserve_tasks_finished_total{run=~\"$run\"}[1m])))) / 0.01",
+     "legendFormat": "{{policy} \u00b7 {run}} 1m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_tasks_finished_total{outcome=\"finished\",run=~\"$run\"}[5m])) / sum by (run, policy) (rate(agentserve_tasks_finished_total{run=~\"$run\"}[5m])))) / 0.01",
+     "legendFormat": "{{policy} \u00b7 {run}} 5m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "(1 - (sum by (run, policy) (rate(agentserve_tasks_finished_total{outcome=\"finished\",run=~\"$run\"}[15m])) / sum by (run, policy) (rate(agentserve_tasks_finished_total{run=~\"$run\"}[15m])))) / 0.01",
+     "legendFormat": "{{policy} \u00b7 {run}} 15m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "x",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 3.0
+       },
+       {
+        "color": "red",
+        "value": 10.0
+       }
+      ]
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 18,
+   "gridPos": {
+    "x": 14,
+    "y": 33,
+    "w": 10,
+    "h": 7
+   }
+  },
+  {
+   "type": "row",
+   "title": "no_ctx_overflow \u2014 99.9% of LLM requests do not fail with a KV / context overflow",
+   "id": 19,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 40,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "bargauge",
+   "title": "Attainment (run)",
+   "description": "Share of good events in the run; target 0.999.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "1 - (sum by (run, policy) (last_over_time(agentserve_ctx_overflows_total{run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_requests_total{run=~\"$run\"}[$__range])))",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 0.999
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "min": 0.998,
+     "max": 1,
+     "decimals": 2
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 20,
+   "gridPos": {
+    "x": 0,
+    "y": 41,
+    "w": 8,
+    "h": 7
+   }
+  },
+  {
+   "type": "bargauge",
+   "title": "Error budget remaining (run)",
+   "description": "1 - consumed error budget. Negative = SLO violated.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - (1 - 1 - (sum by (run, policy) (last_over_time(agentserve_ctx_overflows_total{run=~\"$run\"}[$__range])) / sum by (run, policy) (last_over_time(agentserve_requests_total{run=~\"$run\"}[$__range])))) / 0.001)",
+     "legendFormat": "{{policy}} \u00b7 {{run}}",
+     "range": false,
+     "instant": true,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0
+       },
+       {
+        "color": "green",
+        "value": 0.5
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "max": 1,
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 21,
+   "gridPos": {
+    "x": 8,
+    "y": 41,
+    "w": 6,
+    "h": 7
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Burn rate",
+   "description": "Error rate relative to budget; dashed lines = alert factors.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "(1 - 1 - (sum by (run, policy) (rate(agentserve_ctx_overflows_total{run=~\"$run\"}[1m])) / sum by (run, policy) (rate(agentserve_requests_total{run=~\"$run\"}[1m])))) / 0.001",
+     "legendFormat": "{{policy} \u00b7 {run}} 1m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "(1 - 1 - (sum by (run, policy) (rate(agentserve_ctx_overflows_total{run=~\"$run\"}[5m])) / sum by (run, policy) (rate(agentserve_requests_total{run=~\"$run\"}[5m])))) / 0.001",
+     "legendFormat": "{{policy} \u00b7 {run}} 5m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "(1 - 1 - (sum by (run, policy) (rate(agentserve_ctx_overflows_total{run=~\"$run\"}[15m])) / sum by (run, policy) (rate(agentserve_requests_total{run=~\"$run\"}[15m])))) / 0.001",
+     "legendFormat": "{{policy} \u00b7 {run}} 15m",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "x",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 3.0
+       },
+       {
+        "color": "red",
+        "value": 10.0
+       }
+      ]
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 22,
+   "gridPos": {
+    "x": 14,
+    "y": 41,
+    "w": 10,
+    "h": 7
+   }
+  }
+ ]
+}

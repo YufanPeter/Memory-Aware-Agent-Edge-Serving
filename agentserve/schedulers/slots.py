@@ -81,6 +81,12 @@ class SlotManager:
             await self.backend.slot_erase(slot.id)
         except Exception as e:
             self.events.emit("slot_op_error", op="erase", slot=slot.id, owner=owner, error=repr(e)[:200])
+        if owner is not None and slot.owner != owner:
+            # task_done() ran during the slot ops: the KV was already stale, so drop
+            # the saved image and log it as such (no slot_evict after task_done).
+            if self.swapped.pop(owner, None) is not None:
+                asyncio.get_running_loop().create_task(self.backend.slot_discard(self._image(owner)))
+            owner, kind = None, "stale"
         ms = (self.sched.clock.now() - t0) * 1e3
         self.slot_ops_ms += ms
         self.n_evictions[kind] += 1

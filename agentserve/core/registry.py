@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 KINDS = (
     "backend", "scheduler", "retention", "task", "orchestrator", "memory", "delay",
-    "arrival", "evaluator", "monitor",
+    "arrival", "evaluator", "monitor", "exporter",
 )
 
 _REGISTRY: dict[str, dict[str, type]] = {k: {} for k in KINDS}
@@ -41,6 +41,10 @@ BUILTIN_MODULES = [
     "agentserve.monitors.backend_probe",
     "agentserve.monitors.scheduler_state",
     "agentserve.monitors.nvidia_smi",
+    "agentserve.monitors.occupancy",
+    "agentserve.observability.prom",
+    "agentserve.observability.otel",
+    "agentserve.observability.openmetrics",
 ]
 _loaded = False
 

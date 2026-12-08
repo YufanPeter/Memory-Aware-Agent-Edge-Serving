@@ -1,0 +1,1444 @@
+{
+ "uid": "agentserve-sched",
+ "title": "agentserve \u00b7 Scheduling & occupancy",
+ "description": "Agent Gantt, slot ownership, queues, latency with trace exemplars",
+ "tags": [
+  "agentserve"
+ ],
+ "editable": true,
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "5s",
+ "time": {
+  "from": "now-30m",
+  "to": "now"
+ },
+ "timepicker": {},
+ "timezone": "browser",
+ "graphTooltip": 1,
+ "templating": {
+  "list": [
+   {
+    "name": "experiment",
+    "label": "Experiment",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "query": {
+     "query": "label_values(agentserve_run_start_timestamp_seconds, experiment)",
+     "refId": "experiment-var"
+    },
+    "definition": "label_values(agentserve_run_start_timestamp_seconds, experiment)",
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "allValue": ".*",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    }
+   },
+   {
+    "name": "run",
+    "label": "Run",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "query": {
+     "query": "label_values(agentserve_run_start_timestamp_seconds{experiment=~\"$experiment\"}, run)",
+     "refId": "run-var"
+    },
+    "definition": "label_values(agentserve_run_start_timestamp_seconds{experiment=~\"$experiment\"}, run)",
+    "refresh": 2,
+    "sort": 2,
+    "multi": false,
+    "includeAll": false,
+    "allValue": null,
+    "current": {}
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "title": "agentserve",
+   "type": "dashboards",
+   "tags": [
+    "agentserve"
+   ],
+   "asDropdown": false,
+   "includeVars": true,
+   "keepTime": true
+  }
+ ],
+ "panels": [
+  {
+   "type": "row",
+   "title": "Live occupancy",
+   "id": 1,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "table",
+   "title": "Active agents",
+   "description": "Every agent task not yet done and what it is doing now. Click a task to open its trace.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "max by (run, policy, task_id, trace_id, mix) (agentserve_task_state{run=~\"$run\"} < 7)",
+     "legendFormat": "__auto",
+     "range": false,
+     "instant": true,
+     "exemplar": false,
+     "format": "table"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "max by (run, policy, task_id, trace_id, mix) (agentserve_task_step{run=~\"$run\"} * on (run, task_id) group_left (trace_id, mix) ((agentserve_task_state{run=~\"$run\"} < 7) * 0 + 1))",
+     "legendFormat": "__auto",
+     "range": false,
+     "instant": true,
+     "exemplar": false,
+     "format": "table"
+    }
+   ],
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "run": true
+      },
+      "renameByName": {
+       "Value #A": "state",
+       "Value #B": "step"
+      },
+      "indexByName": {
+       "task_id": 0,
+       "Value #A": 1,
+       "Value #B": 2,
+       "mix": 3,
+       "trace_id": 4
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "task_id"
+       }
+      ]
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "state"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "1": {
+            "text": "admission",
+            "color": "purple",
+            "index": 0
+           },
+           "2": {
+            "text": "queued",
+            "color": "orange",
+            "index": 1
+           },
+           "3": {
+            "text": "running",
+            "color": "green",
+            "index": 2
+           },
+           "4": {
+            "text": "paused",
+            "color": "red",
+            "index": 3
+           },
+           "5": {
+            "text": "tool",
+            "color": "blue",
+            "index": 4
+           },
+           "6": {
+            "text": "thinking",
+            "color": "yellow",
+            "index": 5
+           },
+           "7": {
+            "text": "done",
+            "color": "transparent",
+            "index": 6
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "task_id"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Open trace in Jaeger",
+          "targetBlank": true,
+          "url": "http://localhost:16686/trace/${__data.fields.trace_id}"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    }
+   },
+   "id": 2,
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 12,
+    "h": 10
+   }
+  },
+  {
+   "type": "table",
+   "title": "Slot \u2192 agent (KV owner)",
+   "description": "Which agent's KV each backend slot holds (slot-managed retention only).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "max by (run, policy, slot, task_id, trace_id) (agentserve_slot_kv_tokens{run=~\"$run\"} * on (run, slot) group_left (task_id, trace_id) (agentserve_slot_owner{run=~\"$run\"} == 1))",
+     "legendFormat": "__auto",
+     "range": false,
+     "instant": true,
+     "exemplar": false,
+     "format": "table"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "max by (run, policy, slot, task_id, trace_id) (agentserve_slot_state{run=~\"$run\"} * on (run, slot) group_left (task_id, trace_id) (agentserve_slot_owner{run=~\"$run\"} == 1))",
+     "legendFormat": "__auto",
+     "range": false,
+     "instant": true,
+     "exemplar": false,
+     "format": "table"
+    }
+   ],
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "run": true
+      },
+      "renameByName": {
+       "Value #A": "KV tokens",
+       "Value #B": "slot state"
+      },
+      "indexByName": {
+       "slot": 0,
+       "task_id": 1,
+       "Value #B": 2,
+       "Value #A": 3,
+       "trace_id": 4
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "slot"
+       }
+      ]
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "slot state"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "0": {
+            "text": "free",
+            "color": "transparent",
+            "index": 0
+           },
+           "1": {
+            "text": "stale",
+            "color": "dark-red",
+            "index": 1
+           },
+           "2": {
+            "text": "retained",
+            "color": "blue",
+            "index": 2
+           },
+           "3": {
+            "text": "active",
+            "color": "green",
+            "index": 3
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "KV tokens"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "max",
+        "value": 4096
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "task_id"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Open trace in Jaeger",
+          "targetBlank": true,
+          "url": "http://localhost:16686/trace/${__data.fields.trace_id}"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false
+    }
+   },
+   "id": 3,
+   "gridPos": {
+    "x": 12,
+    "y": 1,
+    "w": 12,
+    "h": 10
+   }
+  },
+  {
+   "type": "state-timeline",
+   "title": "Agent schedule (Gantt)",
+   "description": "One row per agent task: admission wait, queued, running on the backend, paused at a chunk boundary (preempted), in a tool call, or thinking (agent-side).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "max by (task_id) (agentserve_task_state{run=~\"$run\"})",
+     "legendFormat": "{{task_id}}",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "admission",
+         "color": "purple",
+         "index": 0
+        },
+        "2": {
+         "text": "queued",
+         "color": "orange",
+         "index": 1
+        },
+        "3": {
+         "text": "running",
+         "color": "green",
+         "index": 2
+        },
+        "4": {
+         "text": "paused",
+         "color": "red",
+         "index": 3
+        },
+        "5": {
+         "text": "tool",
+         "color": "blue",
+         "index": 4
+        },
+        "6": {
+         "text": "thinking",
+         "color": "yellow",
+         "index": 5
+        },
+        "7": {
+         "text": "done",
+         "color": "transparent",
+         "index": 6
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed"
+     },
+     "custom": {
+      "fillOpacity": 85,
+      "lineWidth": 0
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showValue": "never",
+    "mergeValues": true,
+    "alignValue": "left",
+    "rowHeight": 0.85,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "single"
+    }
+   },
+   "id": 4,
+   "gridPos": {
+    "x": 0,
+    "y": 11,
+    "w": 24,
+    "h": 16
+   }
+  },
+  {
+   "type": "state-timeline",
+   "title": "Slot state",
+   "description": "free / stale KV / retained for an idle agent / active.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "max by (slot) (agentserve_slot_state{run=~\"$run\"})",
+     "legendFormat": "slot {{slot}}",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "free",
+         "color": "transparent",
+         "index": 0
+        },
+        "1": {
+         "text": "stale",
+         "color": "dark-red",
+         "index": 1
+        },
+        "2": {
+         "text": "retained",
+         "color": "blue",
+         "index": 2
+        },
+        "3": {
+         "text": "active",
+         "color": "green",
+         "index": 3
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed"
+     },
+     "custom": {
+      "fillOpacity": 85,
+      "lineWidth": 0
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showValue": "never",
+    "mergeValues": true,
+    "alignValue": "left",
+    "rowHeight": 0.85,
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "single"
+    }
+   },
+   "id": 5,
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 24,
+    "h": 6
+   }
+  },
+  {
+   "type": "row",
+   "title": "Queues & concurrency",
+   "id": 6,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 33,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Agents by state",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "sum by (state) (agentserve_tasks_in_state{run=~\"$run\"})",
+     "legendFormat": "{{state}}",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 25,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "admission"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "queued"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "running"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "paused"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "tool"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "thinking"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "yellow"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "done"
+      },
+      "properties": [
+       {
+        "id": "custom.hideFrom",
+        "value": {
+         "viz": true,
+         "legend": true,
+         "tooltip": true
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 7,
+   "gridPos": {
+    "x": 0,
+    "y": 34,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Scheduler queue",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "agentserve_scheduler_state_queue_len{run=~\"$run\"}",
+     "legendFormat": "{{policy}} \u00b7 {{run}} queued",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "agentserve_scheduler_state_inflight{run=~\"$run\"}",
+     "legendFormat": "{{policy}} \u00b7 {{run}} in-flight",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "agentserve_scheduler_state_paused{run=~\"$run\"}",
+     "legendFormat": "{{policy}} \u00b7 {{run}} paused",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "D",
+     "expr": "agentserve_scheduler_state_in_tool{run=~\"$run\"}",
+     "legendFormat": "{{policy}} \u00b7 {{run}} in tool",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "E",
+     "expr": "agentserve_scheduler_state_active_tasks{run=~\"$run\"}",
+     "legendFormat": "{{policy}} \u00b7 {{run}} active tasks",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 8,
+   "gridPos": {
+    "x": 12,
+    "y": 34,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "row",
+   "title": "Latency (click an exemplar dot to open the trace)",
+   "id": 9,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 42,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Task latency",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.5, sum by (le, run, policy) (rate(agentserve_task_latency_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p50",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le, run, policy) (rate(agentserve_task_latency_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p95",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "histogram_quantile(0.99, sum by (le, run, policy) (rate(agentserve_task_latency_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p99",
+     "range": true,
+     "instant": false,
+     "exemplar": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 10,
+   "gridPos": {
+    "x": 0,
+    "y": 43,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "LLM request latency",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.5, sum by (le, run, policy) (rate(agentserve_request_latency_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p50",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le, run, policy) (rate(agentserve_request_latency_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p95",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "histogram_quantile(0.99, sum by (le, run, policy) (rate(agentserve_request_latency_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p99",
+     "range": true,
+     "instant": false,
+     "exemplar": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 11,
+   "gridPos": {
+    "x": 12,
+    "y": 43,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Queue wait",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.5, sum by (le, run, policy) (rate(agentserve_request_queue_wait_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p50",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le, run, policy) (rate(agentserve_request_queue_wait_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p95",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "histogram_quantile(0.99, sum by (le, run, policy) (rate(agentserve_request_queue_wait_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p99",
+     "range": true,
+     "instant": false,
+     "exemplar": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 12,
+   "gridPos": {
+    "x": 0,
+    "y": 51,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "TTFT",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.5, sum by (le, run, policy) (rate(agentserve_request_ttft_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p50",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le, run, policy) (rate(agentserve_request_ttft_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p95",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "C",
+     "expr": "histogram_quantile(0.99, sum by (le, run, policy) (rate(agentserve_request_ttft_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy} \u00b7 {run}} p99",
+     "range": true,
+     "instant": false,
+     "exemplar": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 13,
+   "gridPos": {
+    "x": 12,
+    "y": 51,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "row",
+   "title": "Preemption & tools",
+   "id": 14,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 59,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Preemptions",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "sum by (run, policy) (rate(agentserve_preemptions_total{run=~\"$run\"}[$__rate_interval]))",
+     "legendFormat": "{{policy}} \u00b7 {{run}} preemptions/s",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le, run, policy) (rate(agentserve_preempt_wait_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy}} \u00b7 {{run}} preempt wait p95 (s)",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 15,
+   "gridPos": {
+    "x": 0,
+    "y": 60,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Tool calls",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "A",
+     "expr": "sum by (run, policy, tool) (rate(agentserve_tool_calls_total{run=~\"$run\"}[$__rate_interval]))",
+     "legendFormat": "{{policy}} \u00b7 {{run}} {{tool}} calls/s",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le, run, policy, tool) (rate(agentserve_tool_duration_seconds_bucket{run=~\"$run\"}[$__rate_interval])))",
+     "legendFormat": "{{policy}} \u00b7 {{run}} {{tool}} p95 (s)",
+     "range": true,
+     "instant": false,
+     "exemplar": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "id": 16,
+   "gridPos": {
+    "x": 12,
+    "y": 60,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "row",
+   "title": "Traces",
+   "id": 17,
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 68,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "table",
+   "title": "Agent traces of this run (Jaeger)",
+   "datasource": {
+    "type": "jaeger",
+    "uid": "jaeger"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "jaeger",
+      "uid": "jaeger"
+     },
+     "refId": "A",
+     "queryType": "search",
+     "service": "agentserve",
+     "operation": "agent.task",
+     "tags": "run.id=\"$run\"",
+     "limit": 200
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true
+   },
+   "id": 18,
+   "gridPos": {
+    "x": 0,
+    "y": 69,
+    "w": 24,
+    "h": 10
+   }
+  }
+ ]
+}

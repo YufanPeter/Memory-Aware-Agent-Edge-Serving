@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agentserve.metrics.system import summarize_run  # noqa: E402
+from agentserve.observability.slo import slo_summary  # noqa: E402
 
 
 def collect(exp_dir: Path | str, recompute: bool = False) -> pd.DataFrame:
@@ -24,6 +25,8 @@ def collect(exp_dir: Path | str, recompute: bool = False) -> pd.DataFrame:
             continue
         s_path = d / "summary.json"
         summary = summarize_run(d) if recompute or not s_path.exists() else json.loads(s_path.read_text())
+        if recompute or not any(k.startswith("slo_") for k in summary):
+            summary.update(slo_summary(d))
         meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
         row = {"run": d.name, **{f"p.{k}": v for k, v in (meta.get("point") or {}).items()}}
         row.update({k: v for k, v in summary.items() if not isinstance(v, dict)})

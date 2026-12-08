@@ -1,0 +1,7 @@
+# Merged into an experiment by `experiments/run.py ... --obs`.
+# Start the stack first: docker compose -f deploy/observability/docker-compose.yml up -d
+exporters:
+  - {type: prometheus, port: 9464}                          # scraped by Prometheus every 1 s
+  - {type: otel_traces, endpoint: "http://localhost:4318"}  # OTLP/HTTP -> Jaeger
+monitors:
+  - {type: occupancy, interval: 0.5}                        # slot -> agent KV ownership

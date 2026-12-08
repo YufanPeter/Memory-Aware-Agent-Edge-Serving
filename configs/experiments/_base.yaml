@@ -5,6 +5,7 @@ scheduler: {ref: schedulers/fcfs.yaml}
 tasks:
   hotpotqa: {ref: tasks/hotpotqa.yaml}
 agent: {ref: agents/react_full.yaml}
+slo: {ref: observability/slo.yaml}
 workload: {ref: workloads/mixed.yaml}
 monitors:
   - {type: process_mem, interval: 0.2}

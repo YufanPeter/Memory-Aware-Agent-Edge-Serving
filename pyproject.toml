@@ -14,6 +14,8 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+# Observability exporters (Prometheus metrics, OpenTelemetry traces); see docs/observability.md
+obs = ["prometheus-client>=0.20", "opentelemetry-sdk>=1.25", "opentelemetry-exporter-otlp-proto-http>=1.25"]
 
 [build-system]
 requires = ["hatchling"]
@@ -25,3 +27,6 @@ packages = ["agentserve"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.uv]
+default-groups = ["dev", "obs"]

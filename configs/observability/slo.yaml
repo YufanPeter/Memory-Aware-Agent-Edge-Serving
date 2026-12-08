@@ -1,0 +1,46 @@
+# Service level objectives -- the single source for:
+#   * Prometheus SLI recording rules and burn-rate alerts   (deploy/observability/gen.py)
+#   * the Grafana "SLO" dashboard                           (deploy/observability/gen.py)
+#   * histogram bucket boundaries of the exporters (every threshold becomes a bucket)
+#   * slo_<name>_attainment / slo_<name>_met in summary.json
+# After editing: `uv run python deploy/observability/gen.py` (Prometheus and Grafana reload on their own).
+#
+# Two kinds of objective:
+#   latency: share of `histogram` observations <= threshold (seconds), optional label `match`
+#   ratio:   good/total, or 1 - bad/total, over counters (label `match` values may be lists)
+# Experiments last minutes, not months, so the burn-rate windows are scaled down accordingly.
+burn_alerts:
+  - {severity: page,   long: 5m,  short: 1m, factor: 10}
+  - {severity: ticket, long: 15m, short: 5m, factor: 3}
+
+objectives:
+  - name: task_latency
+    description: 95% of finished agent tasks complete within 60 s of arrival
+    histogram: agentserve_task_latency_seconds
+    match: {outcome: finished}
+    threshold: 60
+    target: 0.95
+
+  - name: request_ttft
+    description: 90% of LLM requests get their first token within 5 s of dispatch
+    histogram: agentserve_request_ttft_seconds
+    threshold: 5
+    target: 0.90
+
+  - name: queue_wait
+    description: 90% of LLM requests are dispatched within 5 s of being enqueued
+    histogram: agentserve_request_queue_wait_seconds
+    threshold: 5
+    target: 0.90
+
+  - name: task_success
+    description: 99% of agent tasks produce an answer (no llm_error / timeout / error)
+    good: {metric: agentserve_tasks_finished_total, match: {outcome: finished}}
+    total: {metric: agentserve_tasks_finished_total}
+    target: 0.99
+
+  - name: no_ctx_overflow
+    description: 99.9% of LLM requests do not fail with a KV / context overflow
+    bad: {metric: agentserve_ctx_overflows_total}
+    total: {metric: agentserve_requests_total}
+    target: 0.999

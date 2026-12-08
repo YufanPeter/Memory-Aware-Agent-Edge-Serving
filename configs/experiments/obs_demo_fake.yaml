@@ -1,0 +1,13 @@
+# Observability demo without a model: long-context agents in a small simulated KV
+# pool, so the dashboards show queueing, preemption, eviction/swap and SLO burn.
+#   docker compose -f deploy/observability/docker-compose.yml up -d
+#   uv run python experiments/run.py configs/experiments/obs_demo_fake.yaml --obs --force
+ref: phase2_memory.yaml
+name: obs_demo_fake
+backend: {ref: backends/fake.yaml, max_concurrency: 8, kv_budget_tokens: 6144, time_scale: 0.5}
+model: {name: fake}
+workload: {n_tasks: 40, arrival: {type: poisson, rate: 0.8}}
+sweep:
+  scheduler:
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 8}
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, retention: {type: lru, mode: swap}}

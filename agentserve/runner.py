@@ -22,6 +22,8 @@ from agentserve.core.types import GenerationRequest, TaskResult, TaskSpec
 from agentserve.evaluators.base import Evaluator
 from agentserve.metrics.system import summarize_run
 from agentserve.monitors.base import Monitor, MonitorContext
+from agentserve.observability.base import ExportContext, Exporter, attach, policy_label
+from agentserve.observability.slo import load_slo, slo_summary
 from agentserve.tasks.base import Task
 from agentserve.workloads.mix import build_specs
 
@@ -82,6 +84,8 @@ async def run_point(cfg: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     specs = build_specs(wl["mix"], int(wl["n_tasks"]), tasks, seed, wl.get("interleave", True))
     arrival = registry.build("arrival", wl["arrival"])
     monitors: list[Monitor] = [registry.build("monitor", m) for m in cfg.get("monitors", [])]
+    exporters: list[Exporter] = [registry.build("exporter", e) for e in cfg.get("exporters") or []]
+    slo = load_slo(cfg.get("slo"))
 
     task_timeout = float(run_cfg.get("task_timeout", 600))
     tasks_fh = open(out_dir / "tasks.jsonl", "w")
@@ -106,7 +110,8 @@ async def run_point(cfg: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         scores: dict[str, float] = {}
         for ev in evaluators[spec.task_name]:
             scores.update(ev.score(result, gold))
-        events.emit("task_done", task_id=spec.task_id, status=result.status, latency=t_done - t_arrive)
+        events.emit("task_done", task_id=spec.task_id, status=result.status, latency=t_done - t_arrive,
+                    scores=scores)
         rec = {
             "task_id": spec.task_id, "task_name": spec.task_name, "instance_id": spec.instance.instance_id,
             "tags": spec.tags, "meta": task.describe(spec.instance),
@@ -121,11 +126,21 @@ async def run_point(cfg: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         tasks_fh.flush()
 
     wall_start = time.time()
+    wall_t0 = None
     monitor_tasks: list[asyncio.Task] = []
     try:
         await backend.start()
         await _warmup(backend, int(run_cfg.get("warmup_requests", 2)))
         clock.t0 = time.perf_counter()  # t=0 is the start of measured work
+        wall_t0 = time.time()
+        if exporters:
+            ectx = ExportContext(run_id=f"{cfg.get('name', 'run')}/{out_dir.name}", experiment=str(cfg.get("name", "")),
+                                 wall_t0=wall_t0, policy=policy_label(cfg["scheduler"]),
+                                 caps=backend.capabilities(), scheduler=cfg["scheduler"], slo=slo)
+            for e in exporters:
+                e.start(ectx)
+            attach(exporters, events)
+        events.emit("run_start", wall_t0=wall_t0)
         await scheduler.start()
         mctx = MonitorContext(backend=backend, scheduler=scheduler)
         monitor_tasks = [asyncio.create_task(_monitor_loop(m, mctx, events))
@@ -136,7 +151,7 @@ async def run_point(cfg: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             t.cancel()
         await asyncio.gather(*monitor_tasks, return_exceptions=True)
         meta = {
-            "point": cfg.get("point"), "seed": seed, "wall_start": wall_start,
+            "point": cfg.get("point"), "seed": seed, "wall_start": wall_start, "wall_t0": wall_t0,
             "wall_seconds": time.time() - wall_start, "git_rev": _git_rev(),
             "host": {"platform": platform.platform(), "machine": platform.machine(), "python": platform.python_version()},
             "backend": backend.meta(), "capabilities": backend.capabilities(),
@@ -144,10 +159,16 @@ async def run_point(cfg: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         }
         await scheduler.stop()
         await backend.stop()
+        for e in exporters:
+            try:
+                e.stop(clock.now())
+            except Exception as ex:  # noqa: BLE001 -- observability must not fail a finished run
+                print(f"[observability] exporter {e.registry_name} stop failed: {ex!r}")
         events.close()
         tasks_fh.close()
         (out_dir / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
 
     summary = summarize_run(out_dir)
+    summary.update(slo_summary(out_dir, slo))
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
     return summary

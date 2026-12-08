@@ -220,6 +220,16 @@ class Scheduler:
             s["swapped"] = len(self.slots.swapped)
         return s
 
+    def occupancy(self) -> dict[str, Any]:
+        """Read-only snapshot of who holds what: per-slot KV owner (managed retention)
+        or the in-flight requests (server-managed slots)."""
+        if self.slots:
+            slots = [{"slot": s.id, "owner": s.owner, "tokens": s.tokens, "active": s.active}
+                     for s in self.slots.slots]
+            return {"slots": slots, "swapped_tokens": sum(self.slots.swapped.values())}
+        return {"running_requests": [{"task_id": i.req.task_id, "kv_proj": i.kv_proj}
+                                     for i in self.inflight.values()]}
+
     def stats(self) -> dict[str, Any]:
         out = {"policy_overhead_s": self.overhead_s, "decisions": self.decisions,
                "estimators": self.est.snapshot()}
