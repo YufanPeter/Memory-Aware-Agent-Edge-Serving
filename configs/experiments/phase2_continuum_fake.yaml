@@ -1,0 +1,7 @@
+# phase2_continuum on the simulated backend (no model): checks the pipeline and the metrics.
+ref: phase2_continuum.yaml
+name: phase2_continuum_fake
+backend: {ref: backends/fake.yaml, max_concurrency: 4, kv_budget_tokens: 7000, prefill_tok_s: 300, time_scale: 0.2}
+model: {name: fake}
+workload: {n_tasks: 24, arrival: {type: poisson, rate: 3.0}}
+agent: {tools: {delay: {type: lognormal, median: 0.3, sigma: 0.8, max_s: 2.0}}}

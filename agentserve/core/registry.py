@@ -29,6 +29,7 @@ BUILTIN_MODULES = [
     "agentserve.schedulers.policies",
     "agentserve.schedulers.mem_aware",
     "agentserve.schedulers.retention",
+    "agentserve.schedulers.ttl",
     "agentserve.tasks.hotpotqa.task",
     "agentserve.agents.orchestration.react",
     "agentserve.agents.orchestration.single_shot",

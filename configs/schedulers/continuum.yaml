@@ -1,0 +1,10 @@
+# Continuum (arXiv 2511.02230): program-level FCFS + KV time-to-live pinned at each tool call.
+# TTL = argmax_tau P(tau | tool) * (queue_delay * eta + reload) - tau, learned online.
+type: program_fcfs
+max_concurrency: 4
+retention:
+  type: ttl
+  mode: erase          # erase = recompute after expiry/eviction, swap = save/restore
+  ttl_s: null          # a number = static TTL (the paper's "Static TTL" ablation)
+  min_samples: 20      # tool-duration samples before the empirical CDF replaces Exp(mean)
+  window: 50           # sliding window for the queueing delay of evicted programs

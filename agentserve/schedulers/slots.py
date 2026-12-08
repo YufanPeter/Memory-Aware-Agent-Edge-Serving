@@ -59,6 +59,10 @@ class SlotManager:
     def _idle_owned(self, exclude: int) -> list[SlotState]:
         return [s for s in self.slots if not s.active and s.owner is not None and s.id != exclude]
 
+    def running_tokens(self, exclude: SlotState) -> int:
+        """KV of requests that are executing (stalled while a slot op runs)."""
+        return sum(s.tokens for s in self.slots if s.active and s is not exclude)
+
     def _stale(self, exclude: int) -> list[SlotState]:
         return [s for s in self.slots if not s.active and s.owner is None and s.tokens > 0 and s.id != exclude]
 
@@ -68,6 +72,7 @@ class SlotManager:
         """Free a slot's KV. Slot-op failures degrade to 'erase' semantics instead of
         failing requests (the owner simply recomputes on return)."""
         owner, tokens = slot.owner, slot.tokens
+        kv_active = self.running_tokens(slot)
         t0 = self.sched.clock.now()
         kind = "erase" if owner is not None else "stale"
         if owner is not None and self.retention.mode == "swap":
@@ -91,7 +96,7 @@ class SlotManager:
         self.slot_ops_ms += ms
         self.n_evictions[kind] += 1
         self.events.emit("slot_evict", slot=slot.id, owner=owner, tokens=tokens, mode=kind,
-                         reason=reason, ms=ms, policy=self.retention.registry_name)
+                         reason=reason, ms=ms, policy=self.retention.registry_name, kv_active=kv_active)
         if owner is not None:
             self.owner_slot.pop(owner, None)
         slot.owner, slot.tokens = None, 0
@@ -143,6 +148,7 @@ class SlotManager:
             await self.backend.slot_erase(slot.id)
             slot.tokens = 0
         await self.make_room(img, slot)
+        kv_active = self.running_tokens(slot)
         t0 = self.sched.clock.now()
         try:
             r = await self.backend.slot_restore(slot.id, self._image(owner))
@@ -153,7 +159,8 @@ class SlotManager:
             ok = False
         ms = (self.sched.clock.now() - t0) * 1e3
         self.slot_ops_ms += ms
-        self.events.emit("slot_restore", slot=slot.id, owner=owner, tokens=slot.tokens, ms=ms, ok=ok)
+        self.events.emit("slot_restore", slot=slot.id, owner=owner, tokens=slot.tokens, ms=ms, ok=ok,
+                         kv_active=kv_active)
         asyncio.get_running_loop().create_task(self.backend.slot_discard(self._image(owner)))
 
     def release(self, sid: int, res: GenerationResult) -> None:

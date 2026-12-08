@@ -31,6 +31,16 @@ class RetentionPolicy(ABC):
     def choose_victim(self, candidates: list["SlotState"], sched: "Scheduler") -> "SlotState":
         """Pick one idle, owned slot to evict. `candidates` is non-empty."""
 
+    def observe(self, kind: str, f: dict[str, Any], sched: "Scheduler") -> None:
+        """Every event of the run, before the scheduler's own bookkeeping sees it."""
+
+    def pinned(self, owner: str, sched: "Scheduler") -> bool:
+        """Whether `owner`'s idle KV is currently protected (read by orderings)."""
+        return False
+
+    def stats(self) -> dict[str, Any]:
+        return {}
+
 
 @register("retention", "server")
 class ServerManaged(RetentionPolicy):

@@ -136,6 +136,12 @@ def summarize_run(run_dir: Path | str) -> dict[str, Any]:
             out["policy_overhead_us_per_decision"] = float(row.get("policy_overhead_s", 0)) * 1e6 / max(1, row.get("decisions", 1))
             if pd.notna(row.get("blocked_decisions")):
                 out["mem_blocked_decisions"] = float(row["blocked_decisions"])
+            if isinstance(row.get("retention"), dict):
+                out.update({f"retention_{k}": v for k, v in row["retention"].items()})
+        from agentserve.metrics.waste import waste_summary
+        meta_p = Path(run_dir) / "meta.json"
+        caps = json.loads(meta_p.read_text()).get("capabilities", {}) if meta_p.exists() else {}
+        out.update(waste_summary(ev, caps.get("kv_budget_tokens"), makespan))
     if not mon.empty:
         for col in ("kv_used_est", "kv_active_proj", "paused", "in_tool", "server_purges", "kv_tokens_used"):
             if col in mon and not mon[col].dropna().empty:

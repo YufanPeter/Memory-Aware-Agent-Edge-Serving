@@ -6,6 +6,8 @@ a quantum on top of the shared chunked machinery in base.Scheduler.
   mlfq  (#6) multi-level feedback queue / least attained service, request level
   las   (#7) agent-level least attained service: priority by the whole task's
              accumulated service, so short agents' later steps overtake long agents
+  program_fcfs  program-level FCFS (Continuum): a request inherits its task's
+             arrival time, so agents already running go before newer ones
 
 All support `aging_s` (anti-starvation) and any KV retention policy.
 """
@@ -98,3 +100,17 @@ class AgentLASScheduler(Scheduler):
     def priority(self, item: QueueItem) -> tuple:
         tid = item.req.task_id
         return (self.level(item), self.task_arrival.get(tid, item.t_enqueue), item.seq)
+
+
+@register("scheduler", "program_fcfs")
+class ProgramFCFSScheduler(Scheduler):
+    """Program-level FCFS (cf. Continuum, arXiv 2511.02230). Order: paused chunks of
+    running requests first, then requests whose task still has pinned KV (the `ttl`
+    retention), then task arrival time. Non-preemptive unless a quantum is set.
+    With any other retention nothing is pinned, which is the paper's "Program FCFS"
+    ablation."""
+
+    def priority(self, item: QueueItem) -> tuple:
+        tid = item.req.task_id
+        return (not item.resumed, not self.retention.pinned(tid, self),
+                self.task_arrival.get(tid, item.t_enqueue), item.seq)

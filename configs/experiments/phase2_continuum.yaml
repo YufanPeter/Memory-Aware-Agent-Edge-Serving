@@ -1,0 +1,18 @@
+# Continuum-style program FCFS + KV TTL vs FCFS / LAS / tool-aware retention, same pressure as
+# phase2_retention (more agents than slots, small pool). Compare task latency and
+# mem_waste_* (InferCept memory waste, token·s) in summary.json.
+ref: _base.yaml
+name: phase2_continuum
+backend: {parallel: 4, ctx_size: 6144}
+workload: {n_tasks: 40, arrival: {type: poisson, rate: 0.6}}
+agent: {tools: {delay: {type: lognormal, median: 1.5, sigma: 0.8, max_s: 8.0}}}
+seeds: [0]
+sweep:
+  scheduler:
+    - {ref: schedulers/fcfs_retention.yaml, retention: {type: lru, mode: erase}}
+    - {ref: schedulers/fcfs_retention.yaml}                                   # tool_aware
+    - {ref: schedulers/las.yaml, retention: {type: lru, mode: erase}}
+    - {ref: schedulers/program_fcfs.yaml}                                     # ablation: Program FCFS
+    - {ref: schedulers/continuum.yaml, retention: {type: ttl, ttl_s: 2.0}}    # ablation: Static TTL
+    - {ref: schedulers/continuum.yaml}
+    - {ref: schedulers/continuum.yaml, retention: {type: ttl, mode: swap}}

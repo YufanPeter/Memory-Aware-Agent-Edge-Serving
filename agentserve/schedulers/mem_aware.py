@@ -12,7 +12,7 @@ the retention policy — `mode: erase` = recompute on resume (vLLM recompute),
 `mode: swap` = save/restore (vLLM swap).
 
 The ordering comes from any other registered policy (`order: fcfs | rr | srpt |
-mlfq | las`); the class actually instantiated is MemoryAwareMixin + that policy.
+mlfq | las | program_fcfs`); the class actually instantiated is MemoryAwareMixin + that policy.
 Concurrency defaults to the number of backend slots: memory, not K, is the limiter.
 """
 from __future__ import annotations
@@ -70,7 +70,7 @@ class MemoryAwareScheduler:
         if order not in _COMBINED:
             _COMBINED[order] = type(f"MemoryAware_{order}", (MemoryAwareMixin, base),
                                     {"registry_name": f"mem_aware[{order}]"})
-        if order == "fcfs":
+        if order in ("fcfs", "program_fcfs"):
             kw.setdefault("quantum", 32)  # chunk boundaries are the preemption points
         obj = _COMBINED[order](backend, events, **kw)
         obj.params["order"] = order

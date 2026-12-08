@@ -1,0 +1,5 @@
+# Program-level FCFS (Continuum "Program FCFS" ablation): a request inherits its task's
+# arrival time, so running agents' next steps go before agents that arrived later.
+type: program_fcfs
+max_concurrency: 4
+retention: {type: lru, mode: erase}

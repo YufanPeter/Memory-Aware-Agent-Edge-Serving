@@ -235,11 +235,14 @@ class Scheduler:
                "estimators": self.est.snapshot()}
         if self.slots:
             out.update(evictions=dict(self.slots.n_evictions), slot_ops_ms=self.slots.slot_ops_ms)
+        if rs := self.retention.stats():
+            out["retention"] = rs
         return out
 
     # -- event observation -----------------------------------------------------
 
     def _on_event(self, kind: str, f: dict[str, Any]) -> None:
+        self.retention.observe(kind, f, self)  # first: it may still need tool_busy at tool_end
         if kind == "tool_start":
             self.tool_busy[f["task_id"]] = (f["tool"], self.clock.now())
         elif kind == "tool_end":
@@ -308,6 +311,7 @@ class Scheduler:
                 "request_dispatch", request_id=req.request_id, task_id=req.task_id, step=req.step,
                 queue_wait=now - item.t_enqueue, inflight=len(self.inflight), queue_len=len(self.queue),
                 slot=item.slot, kv_proj=item.kv_proj,
+                kv_others=sum(i.prompt_est + i.gen_tokens for i in self.inflight.values() if i is not item),
             )
         creq = replace(req, request_id=f"{req.request_id}#{len(item.chunks)}", max_tokens=item.chunk_tokens,
                        prefix=item.generated, slot=item.slot)
