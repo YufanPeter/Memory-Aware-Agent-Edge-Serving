@@ -13,6 +13,8 @@ workload:
 seeds: [0]
 sweep:
   scheduler:
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 1}
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 2}
     - {ref: schedulers/fcfs.yaml, max_concurrency: 4}
     - {ref: schedulers/fcfs.yaml, max_concurrency: 8}
     - {ref: schedulers/mem_aware.yaml, order: fcfs, retention: {type: lru, mode: erase}}
