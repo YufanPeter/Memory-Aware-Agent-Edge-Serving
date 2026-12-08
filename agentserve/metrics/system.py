@@ -73,7 +73,10 @@ def summarize_run(run_dir: Path | str) -> dict[str, Any]:
         failure_rate=float(tasks.status.isin(FAILED).mean()),
         makespan_s=makespan,
         throughput_tasks_per_min=len(fin) / makespan * 60 if makespan > 0 else np.nan,
-        em=tasks.em.fillna(0).mean(), f1=tasks.f1.fillna(0).mean(),
+        # Mean over the tasks that are scored. A failed task of a scored kind is scored 0 by its
+        # evaluator; tasks with no quality metric (trace replay) have no score and are left out,
+        # so a mixed run reports the quality of its scored tasks and a replay-only run has none.
+        em=tasks.em.mean(), f1=tasks.f1.mean(),
         steps_mean=tasks.n_steps.mean(),
     )
     out.update(_pct(fin.latency, "task_latency"))

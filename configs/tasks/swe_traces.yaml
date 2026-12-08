@@ -1,0 +1,9 @@
+# Recorded SWE-agent trajectories (nebius/SWE-agent-trajectories) replayed as load.
+# scripts/download_swe_traces.sh builds the file. No quality metric: the model only
+# reproduces lengths, tool mix and context growth.
+type: trace_replay
+path: data/traces/swe_agent.jsonl
+max_context_tokens: 16384   # cut a trace where its context would exceed this (Qwen2.5-1.5B: 32k max)
+max_turns: null
+min_turns: 5
+chars_per_token: 3.6        # same estimate the converter used for out_tokens

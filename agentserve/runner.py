@@ -69,16 +69,22 @@ async def run_point(cfg: dict[str, Any], out_dir: Path) -> dict[str, Any]:
     backend = registry.build("backend", backend_cfg, model=cfg.get("model", {}), clock=clock)
     # L2
     scheduler = registry.build("scheduler", cfg["scheduler"], backend=backend, events=events)
-    # L3a: tasks (+ their evaluators)
+    # L3a: tasks (+ their evaluators)   L3b: the experiment's agent, or the task's own
+    # (`tasks.<name>.agent`), so one run can mix different kinds of agents
+    default_agent = Agent(**cfg["agent"]) if cfg.get("agent") else None
     tasks: dict[str, Task] = {}
     evaluators: dict[str, list[Evaluator]] = {}
+    agents: dict[str, Agent] = {}
     for name, tcfg in cfg["tasks"].items():
         tcfg = dict(tcfg)
         ev_cfgs = tcfg.pop("evaluators", None)
+        agent_cfg = tcfg.pop("agent", None)
         tasks[name] = registry.build("task", tcfg)
         evaluators[name] = [registry.build("evaluator", e) for e in (ev_cfgs or tasks[name].default_evaluators)]
-    # L3b
-    agent = Agent(**cfg["agent"])
+        agent = Agent(**agent_cfg) if agent_cfg else default_agent
+        if agent is None:
+            raise ValueError(f"task {name!r} has no agent: set `agent:` or `tasks.{name}.agent:`")
+        agents[name] = agent
     # L4
     wl = cfg["workload"]
     specs = build_specs(wl["mix"], int(wl["n_tasks"]), tasks, seed, wl.get("interleave", True))
@@ -99,7 +105,7 @@ async def run_point(cfg: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         events.emit("task_start", task_id=spec.task_id, admission_wait=t_start - t_arrive)
         try:
             result = await asyncio.wait_for(
-                agent.run(task.context(spec), task.tools(spec), scheduler, events), task_timeout)
+                agents[spec.task_name].run(task.context(spec), task.tools(spec), scheduler, events), task_timeout)
         except asyncio.TimeoutError:
             result = TaskResult(task_id=spec.task_id, status="timeout", error=f">{task_timeout}s")
         except Exception as e:

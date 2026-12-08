@@ -17,7 +17,7 @@ def by_group(tasks: pd.DataFrame, col: str) -> dict[str, dict[str, Any]]:
         fin = df[df.status.isin(FINISHED)]
         row: dict[str, Any] = {
             "n": len(df), "n_finished": len(fin),
-            "em": float(df.em.fillna(0).mean()), "f1": float(df.f1.fillna(0).mean()),
+            "em": float(df.em.mean()), "f1": float(df.f1.mean()),  # NaN for a group with no quality metric
         }
         if not fin.empty:
             row.update(latency_p50=float(fin.latency.median()), latency_p95=float(fin.latency.quantile(0.95)))

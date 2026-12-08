@@ -1,0 +1,14 @@
+# phase2_traces on the simulated backend (no model): checks the pipeline and the metrics.
+ref: phase2_traces.yaml
+name: phase2_traces_fake
+backend: {ref: backends/fake.yaml, max_concurrency: 4, kv_budget_tokens: 32768, prefill_tok_s: 3000,
+          decode_tok_s: 80, time_scale: 0.05}
+model: {name: fake}
+workload: {n_tasks: 12, arrival: {type: poisson, rate: 2.0}}
+agent:
+  tools:
+    per_tool_delay:   # same shapes, 10x shorter (tool waits are real time; time_scale only speeds the backend)
+      read:   {median: 0.005, max_s: 0.1}
+      search: {median: 0.03, max_s: 0.5}
+      edit:   {median: 0.05, max_s: 0.3}
+      run:    {median: 0.3, max_s: 6.0}

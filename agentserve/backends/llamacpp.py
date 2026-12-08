@@ -199,6 +199,8 @@ class LlamaCppBackend(Backend):
             }
             if req.stop:
                 body["stop"] = req.stop
+            if req.ignore_eos:
+                body["ignore_eos"] = True
             if req.slot is not None:
                 body["id_slot"] = req.slot
             async with self._client.stream("POST", "/completion", json=body) as r:

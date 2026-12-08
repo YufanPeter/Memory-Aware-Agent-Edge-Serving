@@ -22,6 +22,7 @@ class GenerationRequest:
     temperature: float = 0.0
     seed: int = 0
     stop: list[str] = field(default_factory=list)
+    ignore_eos: bool = False  # generate exactly max_tokens (trace replay: recorded output length)
     # Optional hints a scheduler/backend may use (e.g. prefix-cache identity,
     # estimated prompt size). Implementations must work when they are absent.
     cache_hint: str | None = None
@@ -101,6 +102,8 @@ class AgentContext:
     max_steps: int | None = None
     seed: int = 0
     tags: dict[str, Any] = field(default_factory=dict)
+    # Pre-recorded trajectory for replay orchestrators (one dict per step); None for live agents.
+    script: list[dict[str, Any]] | None = None
 
 
 @dataclass

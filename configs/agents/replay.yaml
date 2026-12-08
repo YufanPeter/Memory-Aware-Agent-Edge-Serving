@@ -1,0 +1,14 @@
+# Trace replay: the trace fixes each step's output length, tool and observation.
+# The dataset has no timings, so tool latency is modelled per command class.
+# These latencies are assumptions, not measurements: file reads are near-instant,
+# SWE-agent lints after every edit, and `run` covers reproduction scripts and tests.
+orchestration: {type: replay}
+memory: {type: full_history}
+tools:
+  delay: {type: none}
+  per_tool_delay:
+    read:   {type: lognormal, median: 0.05, sigma: 0.5, max_s: 1.0}
+    search: {type: lognormal, median: 0.3, sigma: 0.8, max_s: 5.0}
+    edit:   {type: lognormal, median: 0.5, sigma: 0.5, max_s: 3.0}
+    run:    {type: lognormal, median: 3.0, sigma: 1.2, max_s: 60.0}
+  timeout: 120

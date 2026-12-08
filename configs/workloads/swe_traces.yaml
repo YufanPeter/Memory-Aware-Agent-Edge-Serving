@@ -1,0 +1,6 @@
+# Long-horizon coding agents: ~18 turns, context grows to ~13k tokens (median, uncapped),
+# one shared 1.35k-token system prompt, heavy-tailed tool latency.
+n_tasks: 24
+arrival: {type: poisson, rate: 0.1}
+mix:
+  - {name: swe, task: swe, weight: 1}

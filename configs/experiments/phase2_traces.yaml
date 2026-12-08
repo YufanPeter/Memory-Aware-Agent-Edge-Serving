@@ -1,0 +1,21 @@
+# Trace replay: recorded SWE-agent trajectories as load. Here memory pressure comes from
+# real context growth (up to 16k tokens per agent, ~450 MiB of KV) rather than a shrunken pool:
+# 4 agents at full length need 64k tokens, the pool holds 32k (~900 MiB).
+ref: _base.yaml
+name: phase2_traces
+tasks:
+  swe: {ref: tasks/swe_traces.yaml}
+agent: {ref: agents/replay.yaml}
+workload: {ref: workloads/swe_traces.yaml}
+backend: {parallel: 4, ctx_size: 32768, request_timeout: 600}
+run: {task_timeout: 1800}
+seeds: [0]
+sweep:
+  scheduler:
+    - {ref: schedulers/fcfs.yaml}                                             # server-managed KV: overflow cliff
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, retention: {type: lru, mode: erase}}
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/fcfs_retention.yaml}                                   # tool_aware
+    - {ref: schedulers/las.yaml, retention: {type: lru, mode: erase}}
+    - {ref: schedulers/continuum.yaml}
+    - {ref: schedulers/continuum.yaml, retention: {type: ttl, mode: swap}}

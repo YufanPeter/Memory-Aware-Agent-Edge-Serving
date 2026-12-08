@@ -117,6 +117,9 @@ class FakeBackend(Backend):
         n_out = max(0, min(req.max_tokens, self._tok(full[done_chars:]) or (1 if done_chars < len(full) else 0)))
         out_text = full[done_chars: done_chars + int(n_out * self.cpt)]
         finish = "stop" if done_chars + len(out_text) >= len(full) else "length"
+        if req.ignore_eos:  # fixed-length output: exactly max_tokens of filler
+            n_out, finish = req.max_tokens, "length"
+            out_text = "~" * int(n_out * self.cpt)
 
         async with self._pick_lock:
             sid = req.slot if req.slot is not None else self._choose_slot(prompt)
