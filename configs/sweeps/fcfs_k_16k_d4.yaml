@@ -1,0 +1,13 @@
+# FCFS fixed-K sweep on a fixed 16k pool: how K alone changes goodput, queueing, prefix
+# reuse, recompute and idle KV when memory is tight. Same setting as repro_16k_d4 (dev_long_200,
+# tool delay x4, policy observe = baseline that only logs KV state), so its k4 / k6 points
+# (3 reps each, results/repro_16k_d4) complete the curve: K = 1, 2, 4, 6, 8, 16.
+# First pass, 1 rep per point.
+name: fcfs_k_16k_d4
+defaults: {workload: workloads/dev_long_200.json, parallel: 64, reps: 1, policy: observe,
+           ctx: 16384, delay_scale: 4.0}
+points:
+  - {name: c16k_d4_b1_k1, k: 1}
+  - {name: c16k_d4_b1_k2, k: 2}
+  - {name: c16k_d4_b1_k8, k: 8}
+  - {name: c16k_d4_b1_k16, k: 16}

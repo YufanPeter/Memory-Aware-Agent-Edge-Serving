@@ -1,0 +1,20 @@
+# Reproduce the final report's headline point (Table "The Manager vs. Fixed Concurrency", 16k x4,
+# dev, 3 reps) on a fresh g5.xlarge before trying any optimization, so later changes are compared
+# against a baseline measured on the same machine.
+#
+# Report values (goodput, correct/min, mean over 3 reps, min-max):
+#   B1 K=4 (pick)     98.8% done  10.97 (10.86-11.11)
+#   B1 K=6 (top)      88.5% done  13.95 (13.19-15.22)
+#   ours omega=1     100.0% done  14.66 (13.98-15.11)   ours vs B1 K=4: +33.6%, S
+#
+# Point definitions are copied from p2_main. p2_main ran before KVConfig.shrink_fast existed
+# (2026-11-19; it now defaults to true), so `shrink_fast: false` keeps ours as it was in the report.
+# Mock check on a laptop:
+#   uv run --no-sync python -m scripts.sweep configs/sweeps/repro_16k_d4.yaml --mock --root results/mock_sweeps
+name: repro_16k_d4
+defaults: {workload: workloads/dev_long_200.json, parallel: 64, reps: 3, policy: observe}
+points:
+  - {name: c16k_d4_b1_k4, ctx: 16384, delay_scale: 4.0, k: 4}
+  - {name: c16k_d4_ours, ctx: 16384, delay_scale: 4.0, k: 16, policy: ours,
+     kvm: {omega: 1.0, shrink_fast: false}}
+  - {name: c16k_d4_b1_k6, ctx: 16384, delay_scale: 4.0, k: 6}
