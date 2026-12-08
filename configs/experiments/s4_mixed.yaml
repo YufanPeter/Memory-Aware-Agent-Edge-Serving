@@ -1,0 +1,21 @@
+# S4 mixed fleet: the coding agents of s4_fleet share the pool with many short HotpotQA
+# ReAct agents. The short agents are scored (EM/F1) and their latency shows whether the
+# long agents starve them; `by_mix` in summary.json has both groups.
+# 24 long agents at 0.75x their saturation rate (about 5 streams) + 72 short ones.
+ref: s4_fleet.yaml
+name: s4_mixed
+tasks:
+  hotpotqa: {agent: {ref: agents/react_full.yaml}}   # swe keeps the experiment's replay agent
+workload:
+  n_tasks: 96
+  arrival: {type: poisson, rate: 0.23}
+  mix:
+    - {name: qa_short, task: hotpotqa, weight: 0.75, tags: {context: short, max_tokens: 128}}
+    - {name: swe, task: swe, weight: 0.25}
+sweep:
+  scheduler:
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 2}
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 8}
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/mem_aware.yaml, order: las, max_concurrency: 8, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/continuum_mem.yaml, max_concurrency: 8, retention: {type: ttl, mode: swap}}

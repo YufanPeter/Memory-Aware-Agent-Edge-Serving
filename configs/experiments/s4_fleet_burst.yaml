@@ -1,0 +1,20 @@
+# S4 with an arrival burst: half the saturation rate, then about 16 agents within 8 s,
+# then half the saturation rate again. Tests admission when demand jumps.
+ref: s4_fleet.yaml
+name: s4_fleet_burst
+workload:
+  arrival:
+    type: phased
+    phases:
+      - {rate: 0.038, duration: 240}
+      - {rate: 2.0, duration: 8}
+      - {rate: 0.038}
+sweep:
+  scheduler:
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 2}
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 4}
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 8}
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: erase}}
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/continuum.yaml, max_concurrency: 8}
+    - {ref: schedulers/continuum_mem.yaml, max_concurrency: 8, retention: {type: ttl, mode: swap}}

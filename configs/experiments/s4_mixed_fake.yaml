@@ -1,0 +1,18 @@
+# s4_mixed on the simulated backend, scaled like s4_fleet_fake.yaml (20x faster).
+ref: s4_mixed.yaml
+name: s4_mixed_fake
+backend: {ref: backends/fake.yaml, max_concurrency: 24, kv_budget_tokens: 98304, chars_per_token: 3.6,
+          prefill_tok_s: 8200, decode_tok_s: 72, contention: 0.15, time_scale: 0.05}
+model: {name: fake}
+agent:
+  tools:
+    per_tool_delay:
+      read:   {median: 0.0025, max_s: 0.05}
+      search: {median: 0.015, max_s: 0.25}
+      edit:   {median: 0.025, max_s: 0.15}
+      run:    {median: 0.15, max_s: 3.0}
+tasks:
+  hotpotqa:
+    agent:
+      tools: {delay: {type: exponential, mean: 0.05, max_s: 0.25}, per_tool_delay: {lookup: {type: fixed, seconds: 0.01}}}
+workload: {arrival: {type: poisson, rate: 4.6}}

@@ -1,0 +1,25 @@
+# s4_fleet on the simulated backend (no model): the same pool, slots, traces and policies,
+# 20x faster. Backend time, tool delays and arrival rates are all scaled by 0.05; the
+# backend rates are the ones the sizing assumes (at 8 streams: 4000 / 35 tok/s per stream).
+ref: s4_fleet.yaml
+name: s4_fleet_fake
+backend: {ref: backends/fake.yaml, max_concurrency: 24, kv_budget_tokens: 98304, chars_per_token: 3.6,
+          prefill_tok_s: 8200, decode_tok_s: 72, contention: 0.15, time_scale: 0.05}
+model: {name: fake}
+agent:
+  tools:
+    per_tool_delay:
+      read:   {median: 0.0025, max_s: 0.05}
+      search: {median: 0.015, max_s: 0.25}
+      edit:   {median: 0.025, max_s: 0.15}
+      run:    {median: 0.15, max_s: 3.0}
+sweep:   # a sweep replaces the parent's, so the scheduler list of s4_fleet.yaml is repeated here
+  workload.arrival.rate: [1.54, 0.77, 2.31]
+  scheduler:
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 2}
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 4}
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 8}
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: erase}}
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, max_concurrency: 8, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/continuum.yaml, max_concurrency: 8}
+    - {ref: schedulers/continuum_mem.yaml, max_concurrency: 8, retention: {type: ttl, mode: swap}}

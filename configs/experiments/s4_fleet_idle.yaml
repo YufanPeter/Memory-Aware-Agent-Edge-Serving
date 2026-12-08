@@ -1,0 +1,6 @@
+# S4 with long-running tools (level L2): agents are idle about half of their life, about 15
+# are alive at K* = 8 and the 96k pool is asked for 160k-220k tokens of KV
+# (kappa 1.63 / 2.22 / 1.98 for seeds 0 / 1 / 2; 2.50 over all 400 traces).
+ref: s4_fleet.yaml
+name: s4_fleet_idle
+agent: {ref: agents/replay_idle_heavy.yaml}

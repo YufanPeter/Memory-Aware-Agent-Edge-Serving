@@ -1,0 +1,14 @@
+# S4 scaled down for a laptop and the 1.5B dev model: a pipeline check on a real server
+# (many slots, pinning, save/restore, fixed-length replies), not a result. At this size the
+# pool has to shrink again to keep kappa above 1 (8k contexts, 16k pool: kappa = 1.3 with
+# the rates of an M4 in low-power mode, 250 / 14 tok/s and K* = 4).
+ref: s4_fleet.yaml
+name: s4_fleet_dev
+tasks:
+  swe: {max_context_tokens: 8192}
+workload: {n_tasks: 12, arrival: {type: poisson, rate: 0.03}}
+backend: {parallel: 8, ctx_size: 16384}
+sweep:
+  scheduler:
+    - {ref: schedulers/mem_aware.yaml, order: fcfs, max_concurrency: 4, retention: {type: lru, mode: swap}}
+    - {ref: schedulers/fcfs.yaml, max_concurrency: 4}

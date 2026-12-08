@@ -1,0 +1,10 @@
+# Continuum ordering and KV TTL (continuum.yaml) behind memory admission (mem_aware.yaml):
+# a step runs only if the projected KV of all running steps fits in the pool, so the
+# TTL policy decides which idle KV to give up instead of the server failing requests.
+type: mem_aware
+order: program_fcfs
+headroom: 0.1
+backfill: false
+quantum: 32
+max_concurrency: null
+retention: {type: ttl, mode: erase, ttl_s: null, min_samples: 20, window: 50}

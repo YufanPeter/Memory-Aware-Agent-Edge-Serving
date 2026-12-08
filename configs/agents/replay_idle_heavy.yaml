@@ -1,0 +1,10 @@
+# Trace replay with long-running tools: agents wait on tools for more than half of their
+# life, so most resident KV belongs to agents that are not generating.
+# Like replay.yaml, these latencies are assumptions, not measurements: `run` stands for a
+# test suite or a build (median 15 s, up to 5 min) instead of a quick script.
+ref: agents/replay.yaml
+tools:
+  per_tool_delay:
+    search: {median: 0.5, max_s: 10.0}
+    edit:   {median: 1.0, max_s: 5.0}
+    run:    {median: 15.0, sigma: 1.0, max_s: 300.0}

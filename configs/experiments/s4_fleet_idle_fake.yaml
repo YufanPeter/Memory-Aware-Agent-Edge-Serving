@@ -1,0 +1,9 @@
+# s4_fleet_idle on the simulated backend, scaled like s4_fleet_fake.yaml.
+ref: s4_fleet_fake.yaml
+name: s4_fleet_idle_fake
+agent:
+  tools:
+    per_tool_delay:
+      search: {median: 0.025, max_s: 0.5}
+      edit:   {median: 0.05, max_s: 0.25}
+      run:    {median: 0.75, sigma: 1.0, max_s: 15.0}

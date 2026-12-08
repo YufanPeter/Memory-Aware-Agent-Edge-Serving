@@ -1,0 +1,7 @@
+# A fleet of long-horizon coding agents (scenario S4). The rate is the one that keeps
+# K* = 8 streams busy under the assumed rates (prefill 4000 tok/s, decode 35 tok/s per
+# stream): re-derive it for your model and machine with scripts/size_scenario.py.
+n_tasks: 48
+arrival: {type: poisson, rate: 0.077}   # 4.6 tasks/min
+mix:
+  - {name: swe, task: swe, weight: 1}
