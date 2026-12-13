@@ -18,7 +18,7 @@ profiles:
   react_long:
     search_sentences: 0
     neighbors: 9
-  # Phase 2 idea A, stage 1: react_long with smaller observations (docs/phase2_ideas.md).
+  # Phase 2 idea A, stage 1: react_long with smaller observations (docs/evaluation.md).
   # L0 = react_long (whole paragraph + 9 neighbours). Same agent, only the search output shrinks.
   react_long_l1:            # whole paragraph + 4 neighbours
     search_sentences: 0

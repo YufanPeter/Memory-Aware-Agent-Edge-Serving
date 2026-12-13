@@ -39,7 +39,7 @@ def sweep(rows: list[dict[str, str]], name: str) -> list[dict[str, str]]:
 def fig_m0(root: Path, out: Path) -> None:
     run = sorted(p for p in (root / "microbench").iterdir() if p.is_dir() and p.name.startswith("a10g"))[-1]
     decode = fit_decode(run / "batched_f16.txt")
-    frozen = json.loads(sorted(Path("predictions").glob("predictions_*.json"))[0].read_text())
+    frozen = json.loads(Path("costmodel/results/predictions_20261029_132111.json").read_text())
     pred = next(p for p in frozen["predictions"] if p["hardware"].startswith("A10G") and p["kv_type"] == "f16")
     pred_dec = {int(k): v for k, v in pred["profiles"]["react_short"]["decode_tok_s_by_batch"].items()}
     csvs = sorted((root / "microbench").glob("slot_offload_a10g*.csv"))

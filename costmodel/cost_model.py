@@ -6,7 +6,7 @@ value; replace the *_eff factors and budgets with fitted values from bench/.
 
 Usage:
     python costmodel/cost_model.py                 # print tables
-    python costmodel/cost_model.py --save          # also freeze to predictions/
+    python costmodel/cost_model.py --save          # also freeze to costmodel/results/
 """
 
 import argparse
@@ -47,7 +47,7 @@ QWEN_1_5B = Model("Qwen2.5-1.5B Q4_K_M", 28, 12, 2, 128, 1.54e9, 1.1e9)
 
 A10G = Hardware(
     name="A10G 24GB (g5.xlarge)",
-    mem_bytes=23028 * 2**20,  # nvidia-smi memory.total on mem-aws
+    mem_bytes=23028 * 2**20,  # nvidia-smi memory.total on the reference A10G
     mem_bw=600e9,
     peak_flops=125e12,  # FP16 tensor, A10 spec sheet; verify for A10G
     bw_eff=0.7,
@@ -185,7 +185,7 @@ def print_table(preds: list[dict]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--save", action="store_true", help="freeze predictions to predictions/")
+    ap.add_argument("--save", action="store_true", help="freeze predictions to costmodel/results/")
     args = ap.parse_args()
 
     runs = [(A10G, QWEN_7B), (M1_PRO, QWEN_7B), (M1_PRO, QWEN_3B), (M1_PRO, QWEN_1_5B)]
@@ -193,7 +193,7 @@ def main() -> None:
     print_table(preds)
 
     if args.save:
-        out_dir = Path(__file__).resolve().parent.parent / "predictions"
+        out_dir = Path(__file__).resolve().parent / "results"
         out_dir.mkdir(exist_ok=True)
         path = out_dir / f"predictions_{time.strftime('%Y%m%d_%H%M%S')}.json"
         assumptions = {"hardware": [asdict(h) for h in (A10G, M1_PRO)],

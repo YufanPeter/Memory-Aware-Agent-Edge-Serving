@@ -1,9 +1,9 @@
-"""Selective KV step 3, main experiment report (16k pool, bursty test workloads, docs/phase2_ideas.md 4.6).
+"""Selective KV step 3, main experiment report (16k pool, bursty test workloads, docs/evaluation.md).
 
 Per load level and configuration: mean +- sd over rounds of goodput and throughput (steady window), task
 latency p50/p95/p99 over all 500 tasks (queueing included), TTFT and TPOT, completions and failures, F1,
 and what explains them (KV given up, gate waits, idle-KV share, peak books vs the pool, realized load).
-Then the rule fixed in advance (docs/phase2_ideas.md 4.5): goodput is compared at 110% only; latency
+Then the rule fixed in advance (docs/evaluation.md): goodput is compared at 110% only; latency
 p95 / p99 at 80% and 110%; a gap is clear when |mean difference| > 2 x the larger sd of the two
 configurations. F1: paired per task within each round (same workload), pooled over rounds.
 

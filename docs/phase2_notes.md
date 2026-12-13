@@ -1,4 +1,4 @@
-# Phase 2 notes: llama.cpp b11960 internals that the Phase 2 ideas depend on
+# llama.cpp b11960 internals and runtime measurements
 
 Source: `ggml-org/llama.cpp` tag `b11960` (commit 8642541), read on 2026-11-16.
 Model facts: Qwen2.5-7B-Instruct, 28 layers, 4 KV heads, head dim 128, f16 KV, flash attention on.
@@ -78,7 +78,7 @@ first N tokens of the source, so the next request's prefix match sees them.
 
 ## 5. Plan impact
 
-> Update 2026-11-18: the plan changed (docs/phase2_ideas.md). The "hygiene" policy that charged idle
+> Update 2026-11-18: the plan changed (docs/evaluation.md). The "hygiene" policy that charged idle
 > KV this tax was tried and removed: X1 shows the tax alone justifies dropping an idle agent only after
 > ~30 s, and erasing stale KV lost prefix reuse. The span cost now motivates the grouped KV pool
 > (idea B). The bullets below are the original 11-16 notes.
@@ -104,7 +104,7 @@ Generations are identical in both modes (8/8, temperature 0, single requests), s
 give the same results as per-slot copies. The patch adds 122 lines and changes no existing path;
 the unpatched binaries are kept in `~/llama.cpp/build/bin-orig`.
 
-### Base smoke test (`configs/sweeps/p2_smoke.yaml`: 7B, 16k pool, long mix, 50 dev questions)
+### Base smoke test (historical run: 7B, 16k pool, long mix, 50 dev questions)
 
 | Config | Completed | Tasks/min | Correct/min | Server overflows | Notes |
 |---|---|---|---|---|---|
@@ -187,8 +187,8 @@ attending to the deleted text, so some of its information stays in their KV. Whe
 hurts answers is measured with F1 in step 2. Note: deleting cells frees memory but does not shorten
 the attention span (cells do not move; see section 1).
 
-In the agent loop (`configs/sweeps/p2s_smoke.yaml`: 30 react_long dev questions, 131k, K = 8, oracle
+In the agent loop (historical run: 30 react_long dev questions, 131k, K = 8, oracle
 selection, trims during tool calls via `edgeserve/kvtrim.SelectiveKV`): 25 trims, 0 failures, 18.7k
 tokens deleted, 7 spans left in place. The request after a trim prefilled 903 tokens on average (the
 new observation only) with in-place deletion vs 1,598 with text-only deletion (re-prefill ~700
-tokens per trim). Step-2 results: `docs/phase2_ideas.md` §4.
+tokens per trim). Step-2 results: `docs/evaluation.md`.

@@ -12,7 +12,7 @@ The client is one asyncio event loop, so any CPU work of the policy pauses every
 
     uv run python -m bench.policy_overhead_cpu bm25 --run results/p3_main16k/r1_l110_kv/rep0 --splits test
     uv run python -m cProfile -o results/overhead/kvm_mock.prof -m edgeserve.runner --workload \\
-        workloads/p3_long_dev200.json --mock --policy base_fork --pool-tokens 16384 --slots 8 --k 8 \\
+        experiments/workloads/p3_long_dev200.json --mock --policy base_fork --pool-tokens 16384 --slots 8 --k 8 \\
         --overcommit 1.75 --selective kv --sel-scorer bm25 --sel-keep 0.3 --sel-keep-last 0 --out results/overhead/kvm_mock
     uv run python -m bench.policy_overhead_cpu kvm --prof results/overhead/kvm_mock.prof --run results/overhead/kvm_mock
 """

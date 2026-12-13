@@ -1,5 +1,5 @@
 """Per-run metrics beyond summary.json, grouped by the project's topic, memory-aware agent edge serving
-(docs/phase2_ideas.md section 0). Computed offline from a run directory (summary.json, tasks.jsonl,
+(docs/evaluation.md). Computed offline from a run directory (summary.json, tasks.jsonl,
 events.jsonl, meta.json); no server or GPU needed.
 
     uv run python -m analysis.run_metrics results/p3_main16k/r1_l110_kv/rep0 [more runs ...]

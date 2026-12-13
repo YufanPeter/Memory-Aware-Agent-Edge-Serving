@@ -11,9 +11,11 @@ EdgeServe lets the model read the full result once, then trims low-ranked senten
 directly from the cached sequence. With a **16,384-token pool**, this raised peak goodput
 from **27.80 to 33.55 correct answers/min** over a tuned KV-aware baseline.
 
-[Run locally](docs/running.md) · [Stage 1 report](docs/phase1_report.pdf) · [Experiment notes](docs/phase2_ideas.md) · [Grafana guide](tools/observability/README.md)
+[Run locally](docs/running.md) · [Stage 1 report](docs/phase1_report.pdf) · [Evaluation](docs/evaluation.md) · [Grafana guide](tools/observability/README.md)
 
 ## Features
+
+[Architecture](docs/architecture.md) · [KV management](docs/kv_management.md) · [Selective KV](docs/selective_kv.md) · [Experiment catalog](experiments/README.md)
 
 ### Stage 1 · Replay and measure agent workloads
 
@@ -28,7 +30,7 @@ track when cached context is reused, evicted or rebuilt.
 |---|---|
 | [Admission control](edgeserve/kvm.py) | Admit agents while their projected peaks fit within ρ × pool size. Before each model call, check resident demand against the physical budget and reclaim space or wait. |
 | [Prefix sharing](tools/llama_patch/fork_slot.diff) | Fork a cached system prompt into worker slots so shared tokens count once. |
-| [Sentence selection](edgeserve/selection.py) | After the model uses a search result, rank sentences against the question with BM25. The main experiment targets 30% retention. |
+| [Sentence selection](edgeserve/selection.py) | After the model uses a search result, rank sentences against the question and prior reasoning with BM25. The main experiment targets 30% retention. |
 | [In-place trimming](edgeserve/kvtrim.py) | Map text spans to token ranges and check alignment. The [server patch](tools/llama_patch/trim_slot.diff) removes those ranges and shifts later positions without recomputing the retained KV. |
 
 ## Results
@@ -55,7 +57,7 @@ in two runs, so these measurements do not establish a speed advantage over that 
 **Bursty traffic.** At 42.8 arrivals/min, both policies completed about 42 tasks/min.
 The main benefit was shorter tail latency. Each policy replayed the same three arrival
 sequences over 500 test questions, with ρ = 1.75 for the baseline and 1.5 for Selective KV.
-See [§§4.7–4.8](docs/phase2_ideas.md) for other loads, repeat counts and fairness checks.
+See [the evaluation breakdown](docs/evaluation.md) for other loads, repeat counts and fairness checks.
 
 ## Observability
 
@@ -83,4 +85,4 @@ observe every server-side eviction. Managed runs report KV state transitions dir
 
 ---
 
-Developed for UC San Diego CSE 291A. [Original Stage 1 snapshot](https://github.com/YufanPeter/Memory-Aware-Agent-Edge-Serving/tree/64091ce104ccb54f5359f3ee898a1acd6821cb93) · [Setup and reproduction](docs/running.md)
+[Original Stage 1 snapshot](https://github.com/YufanPeter/Memory-Aware-Agent-Edge-Serving/tree/64091ce104ccb54f5359f3ee898a1acd6821cb93) · [Setup and reproduction](docs/running.md)

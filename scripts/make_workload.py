@@ -1,6 +1,6 @@
 """Generate and freeze a workload.
 
-    uv run python -m scripts.make_workload configs/workloads/smoke.yaml [--out workloads/smoke.json]
+    uv run python -m scripts.make_workload experiments/specs/smoke.yaml [--out experiments/workloads/smoke.json]
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def main() -> None:
     ap.add_argument("--out")
     args = ap.parse_args()
     spec = load_spec(args.spec)
-    out = Path(args.out or f"workloads/{spec['name']}.json")
+    out = Path(args.out or f"experiments/workloads/{spec['name']}.json")
     wl = make_workload(spec)
     digest = save_workload(wl, out)
     mix = Counter(t["profile"] for t in wl["tasks"])

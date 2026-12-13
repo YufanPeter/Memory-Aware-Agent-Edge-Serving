@@ -5,7 +5,9 @@ __pycache__/
 .env
 data/
 models/
-results/
+/results/
+/costmodel/results/predictions_*.json
+!/costmodel/results/predictions_20261029_132111.json
 *.pem
 .DS_Store
 REVISION

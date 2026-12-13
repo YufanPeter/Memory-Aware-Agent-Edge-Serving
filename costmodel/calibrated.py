@@ -19,10 +19,10 @@ from pathlib import Path
 from costmodel.cost_model import QWEN_7B, TOOL_MEDIAN_S, kv_bytes_per_token
 
 MiB = 2**20
-GPU_MIB = 23028          # nvidia-smi memory.total on mem-aws
+GPU_MIB = 23028          # nvidia-smi memory.total on the reference A10G
 SERVER_FIXED_MIB = 6433 - 32768 * 56 // 1024   # E0a: 6,433 MiB used at -c 32768, minus that KV
 SHARED_PREFIX = 1400     # system prompt + 6 few-shot examples, tokens; E0a: stored once per slot
-PROFILES = {             # measured on 7B (CLAUDE.md, profiles_check): (p50, max) context tokens
+PROFILES = {             # measured on 7B (profiles_check): (p50, max) context tokens
     "react_short": (1900, 3000),
     "react_long": (3400, 5300),
 }
@@ -96,8 +96,8 @@ def main() -> None:
         print(f"| {name} | {peak:,} | {row['kv_mb_peak']:.0f} MB | {row['max_agents']} | "
               f"{row['prefix_dup_tokens_k16']:,} tok | {row['offload_rt_s'] * 1e3:.0f} ms | "
               f"{row['reprefill_s'] * 1e3:.0f} ms | {t_star:.2f} s ({row['cheaper']}) | {row['r']:.2f} |")
-    Path("predictions").mkdir(exist_ok=True)
-    Path("predictions/calibrated_a10g.json").write_text(json.dumps(out, indent=1), encoding="utf-8",
+    Path("costmodel/results").mkdir(exist_ok=True)
+    Path("costmodel/results/calibrated_a10g.json").write_text(json.dumps(out, indent=1), encoding="utf-8",
                                                          newline="\n")
 
 

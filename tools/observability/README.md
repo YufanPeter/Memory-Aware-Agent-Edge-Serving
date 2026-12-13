@@ -16,11 +16,11 @@ llama-server rates for every run. The exporter only reads the runner's files (`e
 ```bash
 cd tools/observability
 docker compose up -d                       # Prometheus + Grafana (add --profile render for PNG export)
-tmux new -d -s obs "cd ~/mem-aware && uv run python tools/observability/exporter.py live"
+tmux new -d -s obs "cd $(git rev-parse --show-toplevel) && uv run python tools/observability/exporter.py live"
 docker compose stop                        # stop (data kept in docker volumes)
 ```
 
-Open Grafana from your laptop through a tunnel: `ssh -L 3000:localhost:3000 mem-aws`, then
+Open Grafana from your laptop through a tunnel: `ssh -L 3000:localhost:3000 user@your-gpu-host`, then
 http://localhost:3000 (VS Code Remote: forward port 3000 in the PORTS tab).
 
 ## Replay finished runs

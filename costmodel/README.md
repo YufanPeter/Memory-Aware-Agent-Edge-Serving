@@ -5,9 +5,9 @@ throughput, then calibrate those predictions with microbenchmarks on each machin
 The calibrated numbers are in `docs/phase1_details.md` §4; Phase 2 constants in
 `edgeserve/kvm.py` come from there.
 
-- `costmodel/cost_model.py`: first-principles predictions. `--save` freezes them to `predictions/`.
+- `costmodel/cost_model.py`: first-principles predictions. `--save` freezes them to `costmodel/results/`.
 - `costmodel/calibrated.py`: refits the same quantities from `results/microbench/`
-  (`uv run python -m costmodel.calibrated`), writes `predictions/calibrated_a10g.json`.
+  (`uv run python -m costmodel.calibrated`), writes `costmodel/results/calibrated_a10g.json`.
 - `bench/run_microbench.sh`: prefill vs length, decode vs depth, batched decode vs batch.
 - `bench/slot_offload_bench.py`: real cost of llama-server slot save/restore vs re-prefill.
 

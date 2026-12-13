@@ -1,7 +1,7 @@
 [project]
 name = "edgeserve"
 version = "0.1.0"
-description = "Memory-aware agent edge serving: HotpotQA ReAct workload, FIFO runner, instrumentation"
+description = "Memory-aware agent serving with KV admission control, selective trimming and workload replay"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27",
