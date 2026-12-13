@@ -109,7 +109,7 @@ in `results/e0/`.
 
 ### 4.2 Microbenchmarks and the cost model (M0)
 
-Before measuring, we wrote down predictions from spec-sheet numbers (`predictions/`, frozen
+Before measuring, we wrote down predictions from spec-sheet numbers (`costmodel/results/`, frozen
 10/29); M0 then measured the same quantities (Figure 1).
 
 ![M0](figures/phase1/m0_microbench.png)
@@ -390,7 +390,7 @@ bench/unified_probe.sh                                         # unified vs sepa
 CTX=16384 PARALLEL=1 PORT=8091 scripts/start_server.sh &       # then:
 uv run python bench/slot_offload_bench.py --url http://127.0.0.1:8091 --tag a10g-shm
 for s in e1_concurrency e1_split e1_poisson e2_budget e2_budget_k e3_delay e4_prefix; do
-  uv run python -m scripts.sweep configs/sweeps/$s.yaml
+  uv run python -m scripts.sweep experiments/baseline/$s.yaml
 done
 hf download Qwen/Qwen2.5-7B-Instruct tokenizer.json --local-dir models/qwen2.5-tokenizer
 uv run python -m analysis.aggregate                            # results/runs.csv, points.csv
@@ -399,16 +399,5 @@ uv run --with matplotlib python -m analysis.phase1_figures
 uv run python -m costmodel.calibrated
 ```
 
-Frozen workloads are in `workloads/`, sweep definitions in `configs/sweeps/`, and every run directory
+Frozen workloads are in `experiments/workloads/`, sweep definitions in `experiments/baseline/`, and every run directory
 records the server command line, build, workload hash and code revision.
-
-## Appendix B: Timeline
-
-| Dates | Work | Status |
-|---|---|---|
-| 10/21–10/28 | Design; data, corpus, splits; tools, ReAct agent, profiles; workload generator; FIFO runner and instrumentation; 7B quality gate | Done |
-| 10/29–10/31 | Agent v3 frozen; AWS A10G set up; cost model; M0, E0a; E1–E5; Phase 1 report | Done |
-| 11/5–11/11 | Client fixes; KV manager, slot save/restore/erase, peak-KV admission; baselines (incl. per-slot KV) | Planned |
-| 11/12–11/18 | Pressure-gated policy; idle-KV attention-cost test; tuning on dev; main comparison | Planned |
-| 11/19–12/2 | Load, mix and no-benefit regimes; 2×2 admission × lifecycle decomposition; overhead and fairness | Planned |
-| 12/3–12/9 | Final report and reproducibility package | Planned |

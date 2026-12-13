@@ -1,6 +1,6 @@
 """Phase 2 serving configurations. Each is a set of switches for the KV manager (kvm.py).
 
-Plan: docs/phase2_ideas.md (base -> selective KV -> grouped KV pool).
+Policy comparisons are documented in docs/evaluation.md.
 
 Baselines:
   fixed_k        Phase 1 runner: K workers, KV always retained, no manager at all

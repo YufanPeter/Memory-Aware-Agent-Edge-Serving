@@ -6,7 +6,7 @@ value; replace the *_eff factors and budgets with fitted values from bench/.
 
 Usage:
     python costmodel/cost_model.py                 # print tables
-    python costmodel/cost_model.py --save          # also freeze to predictions/
+    python costmodel/cost_model.py --save          # also freeze to costmodel/results/
 """
 
 import argparse
@@ -185,7 +185,7 @@ def print_table(preds: list[dict]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--save", action="store_true", help="freeze predictions to predictions/")
+    ap.add_argument("--save", action="store_true", help="freeze predictions to costmodel/results/")
     args = ap.parse_args()
 
     runs = [(A10G, QWEN_7B), (M1_PRO, QWEN_7B), (M1_PRO, QWEN_3B), (M1_PRO, QWEN_1_5B)]
@@ -193,7 +193,7 @@ def main() -> None:
     print_table(preds)
 
     if args.save:
-        out_dir = Path(__file__).resolve().parent.parent / "predictions"
+        out_dir = Path(__file__).resolve().parent / "results"
         out_dir.mkdir(exist_ok=True)
         path = out_dir / f"predictions_{time.strftime('%Y%m%d_%H%M%S')}.json"
         assumptions = {"hardware": [asdict(h) for h in (A10G, M1_PRO)],

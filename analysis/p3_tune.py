@@ -8,7 +8,7 @@ several runs (rep0, rep1, ...): numbers are means over its runs, and goodput als
 standard deviation. Best per family = highest mean steady goodput among points whose only failures are
 budget refusals (tasks whose context can never fit in the pool, refused by the KV manager before they
 could overflow). The selective configurations' best is then compared with the base's best by the rule
-fixed in advance (docs/phase2_ideas.md section 4.5): the gap is clear when it exceeds twice the larger
+fixed in advance (docs/evaluation.md): the gap is clear when it exceeds twice the larger
 standard deviation of the two. In this closed-loop tuning run
 every task arrives at t=0, so task latency is mostly queueing; service time (admission to done)
 is the per-task cost. A second table gives the topic metrics of analysis/run_metrics.py (memory, recompute,

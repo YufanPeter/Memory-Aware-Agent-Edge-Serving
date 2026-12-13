@@ -1,0 +1,14 @@
+# Capacity comparison on 200 simultaneous dev tasks with 70% long retrieval.
+# Each point uses the same 16,384-token budget. The two additional text points
+# isolate the cost of re-prefilling after sentence deletion. See docs/evaluation.md
+# for repeat counts and the three supplemental kv_r1.75 measurements.
+name: p3_cap16k
+defaults: {ctx: 16384, parallel: 64, workload: experiments/workloads/p3_long_dev200.json, delay_scale: 1.0, k: 8, reps: 2,
+           llama_server: ~/llama.cpp/build/bin/llama-server, sel_scorer: bm25, sel_keep: 0.3, sel_keep_last: 0}
+points:
+  - {name: base_r1.75, policy: base_fork, overcommit: 1.75, reps: 5}
+  - {name: kv_r1.5, policy: base_fork, overcommit: 1.5, selective: kv, reps: 5}
+  - {name: text_r1.5, policy: base_fork, overcommit: 1.5, selective: text}
+  - {name: text_r1.75, policy: base_fork, overcommit: 1.75, selective: text}
+  - {name: kv_r1.75, policy: base_fork, overcommit: 1.75, selective: kv}
+  - {name: base_r2.0, policy: base_fork, overcommit: 2.0}

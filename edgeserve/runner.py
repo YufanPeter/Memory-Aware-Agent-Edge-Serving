@@ -6,9 +6,9 @@ Tasks enter one FIFO queue at their arrival time; K workers each take the next
 task and run it to completion. Worker k sends every request with id_slot=k, so a
 task's whole conversation stays in one slot's KV cache while it waits for tools.
 
-    uv run python -m edgeserve.runner --workload workloads/smoke.json --k 4 --out results/smoke_k4
-    uv run python -m edgeserve.runner --workload workloads/smoke.json --k 2 --mock   # no server needed
-    uv run python -m edgeserve.runner --workload workloads/smoke.json --policy base --pool-tokens 16384 --out ...
+    uv run python -m edgeserve.runner --workload experiments/workloads/smoke.json --k 4 --out results/smoke_k4
+    uv run python -m edgeserve.runner --workload experiments/workloads/smoke.json --k 2 --mock   # no server needed
+    uv run python -m edgeserve.runner --workload experiments/workloads/smoke.json --policy base --pool-tokens 16384 --out ...
 
 With a policy that admits by projected KV (base, base_fork, admit_only, always_offload) the number of
 workers is the server's slot count (or --slots), and admission decides how many run at once.
@@ -64,7 +64,7 @@ def mock_script(prompt: str) -> str:
 def _git_rev() -> str:
     try:
         return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
-    except Exception:   # rsynced copy without .git: tools/mem_aws.sh push writes REVISION
+    except Exception:   # use REVISION for copies without Git metadata
         rev = Path("REVISION")
         return rev.read_text(encoding="utf-8").strip() if rev.exists() else "unknown"
 

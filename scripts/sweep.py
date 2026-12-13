@@ -4,15 +4,15 @@ workload with the runner, stop the server. Finished runs (summary.json present) 
 skipped, so an interrupted sweep resumes where it stopped.
 
     LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL=~/models/<7b>.gguf \
-      uv run python -m scripts.sweep configs/sweeps/e1_concurrency.yaml [--only k8,k16] [--dry-run]
+      uv run python -m scripts.sweep experiments/baseline/e1_concurrency.yaml [--only k8,k16] [--dry-run]
 
 Spec:
     name: e1_concurrency
     defaults: {ctx: 65536, parallel: 64, cache_ram: 0, extra: "", delay_scale: 1.0,
                pin: true, cache: true, reps: 1, task_timeout: 900}
     points:
-      - {name: k1, workload: workloads/p1_mixed_50.json, k: 1}
-      - {name: k8, workload: workloads/p1_mixed_200.json, k: 8, reps: 3}
+      - {name: k1, workload: experiments/workloads/p1_mixed_50.json, k: 1}
+      - {name: k8, workload: experiments/workloads/p1_mixed_200.json, k: 8, reps: 3}
 `parallel: k` sets -np to the point's K (the llama.cpp-default baseline).
 Phase 2 keys (passed to the runner; see edgeserve/policies.py):
     policy: base          # default fixed_k (Phase 1 behaviour)

@@ -38,13 +38,13 @@ Run the server in a separate terminal with `llama-server` on PATH.
 
 ```bash
 # 1. freeze a workload (questions x profiles x arrival times)
-uv run python -m scripts.make_workload configs/workloads/smoke.yaml
+uv run python -m scripts.make_workload experiments/specs/smoke.yaml
 
 # 2. start the server: CTX = total KV budget (tokens, shared by all slots), PARALLEL >= K
 PARALLEL=4 CTX=32768 scripts/start_server.sh
 
 # 3. replay with FIFO admission and K concurrent agents (worker k uses slot k)
-uv run python -m edgeserve.runner --workload workloads/smoke.json --k 4 --out results/smoke_k4
+uv run python -m edgeserve.runner --workload experiments/workloads/smoke.json --k 4 --out results/smoke_k4
 ```
 
 Runner options: `--delay-scale` (multiply tool latency), `--no-cache` (cache_prompt=false),
@@ -57,26 +57,28 @@ KV: `--selective kv --sel-scorer bm25 --sel-keep 0.3 --sel-keep-last 0` (keep th
 observation's sentences most relevant to the question; `--selective text` is the text-deletion +
 re-prefill baseline). `base_fork` and `--selective kv` need the patched server:
 `tools/llama_patch/apply_and_build.sh ~/llama.cpp` adds the slot `fork` and `trim` actions to
-llama-server b11960. Sweeps: `scripts/sweep.py configs/sweeps/<name>.yaml` restarts the server for
+llama-server b11960. Sweeps: `uv run python -m scripts.sweep experiments/<group>/<name>.yaml` restarts the server for
 every point and skips runs that already finished. Dashboards for live and finished runs:
 [tools/observability/README.md](../tools/observability/README.md).
 
-## Reproduce the Phase 2 main results
+## Reproduce the main results
+
+The driver regenerates the nine bursty workloads using measured capacity. To replay the original arrival times without rewriting tracked files, use the [frozen replay commands](../experiments/README.md).
 
 ```bash
 tools/llama_patch/apply_and_build.sh ~/llama.cpp   # the sweep configs expect ~/llama.cpp/build/bin/llama-server
 scripts/run_p3_main16k.sh                          # about 5 h on an A10G
 ```
 
-The [capacity sweep](../configs/sweeps/p3_cap16k.yaml) tests admission settings, including
-a text-only baseline. The [main sweep](../configs/sweeps/p3_main16k.yaml) compares the managed
+The [capacity sweep](../experiments/selective_kv/p3_cap16k.yaml) tests admission settings, including
+a text-only baseline. The [main sweep](../experiments/selective_kv/p3_main16k.yaml) compares the managed
 base, Selective KV and fixed K=3 at 50%, 80% and 110% of measured base capacity.
 The driver stops if measured capacity falls outside 40–75 tasks/min. It writes
 `results/p3_cap16k/tune.json` and `results/p3_main16k/main.json`.
 
 The published peak includes three additional runs at ρ=1.75 with the step cap disabled.
 The default sweep runs that Selective KV point twice. For a fresh five-run comparison,
-set `reps: 5` on the `kv_r1.75` point before running. See [experiment notes, §4.8](phase2_ideas.md)
+set `reps: 5` on the `kv_r1.75` point before running. See [capacity methodology](evaluation.md)
 for the original aggregation.
 
 ## Scenario
@@ -90,7 +92,7 @@ for the original aggregation.
 | `closedbook` | no retrieval; quality baseline only, not used in serving workloads | short | short |
 
 Parameters, including tool-latency distributions, are in `configs/profiles.yaml`. Workload specs
-(mix, arrival process, seed) are in `configs/workloads/`. Frozen workloads are in `workloads/`.
+(mix, arrival process, seed) are in `experiments/specs/`. Frozen workloads are in `experiments/workloads/`.
 
 The prompt is **append-only**: one ChatML assistant turn that grows by Thought / Action /
 Observation, sent raw to `/completion`. Each step's prompt starts with the previous prompt plus
