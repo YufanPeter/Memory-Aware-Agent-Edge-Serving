@@ -3,7 +3,7 @@
 Source: `ggml-org/llama.cpp` tag `b11960` (commit 8642541), read on 2026-11-16.
 Model facts: Qwen2.5-7B-Instruct, 28 layers, 4 KV heads, head dim 128, f16 KV, flash attention on.
 
-## 1. Attention span in the unified KV pool ("speed tax", direction 1)
+## 1. Attention span in the unified KV pool
 
 **Attention spans every cell up to the highest occupied one.**
 `llama_kv_cache::get_n_kv()` (`src/llama-kv-cache.cpp:1255`) returns
@@ -54,7 +54,7 @@ Open question for X1: does save → erase → restore move a slot's cells to low
 should, because restore goes through `find_slot` from the reset head, but this is not yet
 measured.
 
-## 3. Sharing cells between slots (direction 3)
+## 3. Sharing cells between slots
 
 `llama_kv_cache::seq_cp(src, dst, p0, p1)` (`src/llama-kv-cache.cpp:458`): when both sequences
 live in the same stream (always true with `--kv-unified`), it **only adds `dst` to each cell's
@@ -76,24 +76,9 @@ first N tokens of the source, so the next request's prefix match sees them.
   from request token counts as Phase 1 did.
 - The server still has no KV-occupancy gauge in `/metrics`.
 
-## 5. Plan impact
+## 5. Runtime measurements on A10G
 
-> Update 2026-11-18: the plan changed (docs/evaluation.md). The "hygiene" policy that charged idle
-> KV this tax was tried and removed: X1 shows the tax alone justifies dropping an idle agent only after
-> ~30 s, and erasing stale KV lost prefix reuse. The span cost now motivates the grouped KV pool
-> (idea B). The bullets below are the original 11-16 notes.
-
-- Direction 1 is supported by the source; X1 measures the size of the effect (b in the cost
-  model) and whether erasing or relocating high-index slots shrinks n_kv in practice.
-- The idle-KV cost in our policy becomes rent (memory under pressure) + tax
-  (`B_decoding · Δn_kv · b` per second), where Δn_kv is how much the agent's cells raise the span.
-- The client cannot see cell positions over HTTP. Options: infer from the debug log, or keep
-  the policy position-agnostic and evict the most recently placed idle KV first (most likely
-  to sit at the top).
-
-## 6. Measurements so far (A10G, 2026-11-16)
-
-### Fork patch works (X3, `bench/x3_fork_check.py`, 1.5B, 16k pool, 8 slots × (1,400 shared + 1,000 own))
+### Fork patch works (X3, `bench/prefix_sharing_validation.py`, 1.5B, 16k pool, 8 slots × (1,400 shared + 1,000 own))
 
 | Mode | First-request `cache_n` per slot | Server purges | Second pass re-prefill |
 |---|---|---|---|
@@ -122,7 +107,7 @@ admission prior (Phase 1 p95 peaks) is conservative until 8 tasks of a profile f
 reuse (cache hit 59-67% vs 80%). Fix applied: under admission the manager now picks the slot
 (stale slot of the same prompt family first, then an empty one, then another family's stale slot).
 
-### X1: idle KV slows every decoding request (`bench/x1_speed_tax.py`, 7B, `-c 131072`, slots of 2,048 tokens)
+### X1: idle KV slows every decoding request (`bench/attention_overhead.py`, 7B, `-c 131072`, slots of 2,048 tokens)
 
 Decode time per step (ms/token) with B requests decoding and N idle slots of 2,048 tokens:
 
@@ -158,7 +143,7 @@ Findings:
   justifies dropping an agent only after ~30 s idle, far beyond a 0.8 s tool call. The tax matters
   for KV that stays: stale KV of finished tasks and anything that pins the top of the pool.
 
-### S1: in-place KV trim works (selective KV step 1, `bench/s1_trim_check.py`, 7B, `-c 32768`, 2026-11-18)
+### S1: in-place KV trim works (selective KV step 1, `bench/kv_trim_validation.py`, 7B, `-c 32768`, 2026-11-18)
 
 Patched server (`tools/llama_patch/trim_slot.diff`: `seq_rm` + `seq_add` + cached-token update, the
 context-shift operations for arbitrary ranges). 20 react_long prompts from stage 1, cut after >= 2

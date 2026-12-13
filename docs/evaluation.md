@@ -11,7 +11,7 @@ The managed baseline shares prefixes and gates requests. Selective KV adds
 
 ## Selection quality
 
-The [quality sweep](../experiments/ablation/p2s_quality.yaml) used 200 long dev
+The [quality sweep](../experiments/ablation/selection_quality.yaml) used 200 long dev
 questions with a larger pool to isolate the effect of sentence removal. Retaining
 30% by BM25 after first use reduced the p95 peak context by 26%. The paired F1
 difference was +0.002 with an interval of −0.037 to +0.039. Small quality losses
@@ -33,7 +33,7 @@ The best measured Selective KV point improved goodput by 20.7% over the managed
 baseline. The gap to text deletion was only 0.33 correct answers/min. These runs
 do not establish that in-place trimming is faster than text deletion at peak.
 
-The [capacity sweep](../experiments/selective_kv/p3_cap16k.yaml) includes two runs
+The [capacity sweep](../experiments/selective_kv/peak_capacity_16k.yaml) includes two runs
 at Selective KV ρ = 1.75. The original aggregate also included three runs from
 the step-cap experiment with the cap disabled. Set that point to five repeats
 for an independent replication. Use a fresh output directory to avoid reusing
@@ -64,16 +64,13 @@ At 80% load, p95 fell by 6.8 seconds at similar throughput. Long and short tasks
 both benefited. Their respective p95 values fell from 30.5 and 31.3 seconds to
 23.0 and 24.2 seconds. See [profile-level analysis](../analysis/fairness.py).
 
-The [analysis script](../analysis/p3_main.py) compares p95 and p99 at 80% and
+The [analysis script](../analysis/serving_evaluation.py) compares p95 and p99 at 80% and
 110% and goodput at 110%. It flags a gap only when it exceeds twice the larger
 sample standard deviation. This heuristic is sensitive to variation across seeds.
 The 110% differences did not clear that threshold.
 
-## Reproduction and provenance
+## Reproduction
 
-Follow the [experiment catalog](../experiments/README.md) to replay the original
-arrival sequences. Raw server traces are generated locally. The
-[original experiment log](https://github.com/YufanPeter/Memory-Aware-Agent-Edge-Serving/blob/2f36126ba8833031db6bb2feba14430ddcff492c/docs/phase2_ideas.md)
-preserves the tuning history, extra repeats and rejected designs. See also the
-[Stage 1 report](phase1_report.pdf), [runtime probes](phase2_notes.md) and
-[research bibliography](references.bib).
+[Replay the original workloads](running.md#frozen-replay) or recalibrate the arrival
+rate on your own hardware. For details on the baseline and server behavior, see
+[baseline measurements](baseline_measurements.md) and [llama.cpp internals](llama_cpp_internals.md).

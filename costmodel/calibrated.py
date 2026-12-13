@@ -1,4 +1,4 @@
-"""Cost model calibrated with the A10G microbenchmarks (M0) and runtime probes (E0a).
+"""Fit the serving cost model to one device and its slot-transfer measurements.
 
 cost_model.py holds the predictions frozen before any measurement (spec-sheet numbers).
 This module refits the same quantities from results/microbench/ and prints what changed,
@@ -58,15 +58,32 @@ def fit_decode(path: Path) -> dict[int, float]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--microbench", default="results/microbench")
+    ap.add_argument("--tag", default="a10g", help="device label used by run_microbench.sh")
+    ap.add_argument("--gpu-mib", type=int, help="total device memory in MiB")
+    ap.add_argument("--server-fixed-mib", type=int, help="server footprint excluding KV in MiB")
     args = ap.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.tag):
+        ap.error("expected a device label without path separators")
+    if args.tag != "a10g" and (args.gpu_mib is None or args.server_fixed_mib is None):
+        ap.error("custom devices require --gpu-mib and --server-fixed-mib")
+    total = GPU_MIB if args.gpu_mib is None else args.gpu_mib
+    fixed = SERVER_FIXED_MIB if args.server_fixed_mib is None else args.server_fixed_mib
+    if fixed < 0 or total <= fixed + 512:
+        ap.error("device memory must cover the fixed footprint and 512 MiB reserve")
+
     mb = Path(args.microbench)
-    ops = fit_slot_ops(sorted(mb.glob("slot_offload_a10g*.csv"))[-1])
-    run = sorted(p for p in mb.iterdir() if p.is_dir() and p.name.startswith("a10g"))[-1]
+    stamp = "[0-9]" * 8 + "_" + "[0-9]" * 6
+    runs = sorted(p for p in mb.glob(f"{args.tag}-{stamp}") if p.is_dir())
+    transfers = sorted(p for p in mb.glob(f"slot_offload_{args.tag}-shm_{stamp}.csv") if p.is_file())
+    if not runs or not transfers:
+        ap.error(f"expected {args.tag}-<timestamp>/ and slot_offload_{args.tag}-shm_<timestamp>.csv in {mb}")
+    run = runs[-1]
+    ops = fit_slot_ops(transfers[-1])
     decode = fit_decode(run / "batched_f16.txt")
     prefill = {r["n_prompt"]: r["avg_ts"] for r in json.loads((run / "prefill_f16.json").read_text())}
 
     per_tok = kv_bytes_per_token(QWEN_7B, "f16")
-    budget_tokens = int((GPU_MIB - SERVER_FIXED_MIB - 512) * MiB / per_tok)   # 512 MiB safety margin
+    budget_tokens = int((total - fixed - 512) * MiB / per_tok)   # 512 MiB safety margin
     t_pre = lambda s: ops["prefill_a"] * s + ops["prefill_b"] * s * s  # noqa: E731
     t_off = lambda s: s * ops["bytes_per_token"] * (1 / ops["save_Bps"] + 1 / ops["restore_Bps"])  # noqa: E731
 
@@ -96,9 +113,10 @@ def main() -> None:
         print(f"| {name} | {peak:,} | {row['kv_mb_peak']:.0f} MB | {row['max_agents']} | "
               f"{row['prefix_dup_tokens_k16']:,} tok | {row['offload_rt_s'] * 1e3:.0f} ms | "
               f"{row['reprefill_s'] * 1e3:.0f} ms | {t_star:.2f} s ({row['cheaper']}) | {row['r']:.2f} |")
-    Path("costmodel/results").mkdir(exist_ok=True)
-    Path("costmodel/results/calibrated_a10g.json").write_text(json.dumps(out, indent=1), encoding="utf-8",
-                                                         newline="\n")
+    output = Path("results/calibration") / f"calibrated_{args.tag}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(out, indent=1), encoding="utf-8", newline="\n")
+    print(f"Saved {output}")
 
 
 if __name__ == "__main__":

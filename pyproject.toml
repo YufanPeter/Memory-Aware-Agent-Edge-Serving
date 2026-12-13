@@ -10,12 +10,11 @@ dependencies = [
     "pyyaml>=6",
     "bm25s>=0.2",
     "rapidfuzz>=3.9",
-    "numpy>=1.26",
     "psutil>=5.9",
 ]
 
 [project.optional-dependencies]
-analysis = ["transformers>=4.44", "matplotlib>=3.8"]
+analysis = ["tokenizers>=0.20", "matplotlib>=3.8"]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]

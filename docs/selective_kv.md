@@ -29,8 +29,8 @@ hidden states to a fresh prefill. Answer quality is measured separately.
 
 ## Testing the tradeoff
 
-Use [the quality sweep](../experiments/ablation/p2s_quality.yaml) to compare scoring
+Use [the quality sweep](../experiments/ablation/selection_quality.yaml) to compare scoring
 rules with ample memory. The text baseline edits the prompt and lets the server
-recompute from the first change. The [capacity sweep](../experiments/selective_kv/p3_cap16k.yaml)
+recompute from the first change. The [capacity sweep](../experiments/selective_kv/peak_capacity_16k.yaml)
 tests whether avoiding this recomputation improves end-to-end goodput under pressure.
 See [evaluation](evaluation.md) for the measured limits of this comparison.

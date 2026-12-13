@@ -37,7 +37,7 @@ from typing import Any
 from edgeserve.events import EventLog
 from edgeserve.policies import Policy
 
-# Projected peak context per profile: Phase 1 A10G p95 peak (docs/phase1_details.md §5.3). This is
+# Projected peak context per profile: Phase 1 A10G p95 peak (docs/baseline_measurements.md §5.3). This is
 # the prior; once PEAK_MIN_OBS tasks of a profile have finished, the manager uses their observed p95
 # peak (x PEAK_SAFETY) instead, so the projection follows the actual model, prompt and selective KV.
 PEAK_MIN_OBS = 8
@@ -50,7 +50,7 @@ PEAK_P95 = {"react_short": 2500, "react_long": 6250, "react_explain": 3250, "one
 # chars, removed text (selective KV) 1 token per 4.5 chars.
 CHARS_PER_TOKEN_ADD = 3.0
 CHARS_PER_TOKEN_DEL = 4.5
-# Phase 1 measurements on A10G / b11960 (docs/phase1_details.md §4.2); prefill and decode step
+# Phase 1 measurements on A10G / b11960 (docs/baseline_measurements.md §4.2); prefill and decode step
 # time are refined online from server timings.
 PREFILL_S_PER_TOKEN = 1 / 4550
 SAVE_S_PER_TOKEN = 57344 / 1.35e9

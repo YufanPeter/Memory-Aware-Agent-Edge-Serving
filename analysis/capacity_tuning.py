@@ -1,7 +1,7 @@
-"""Selective KV step 3, tuning report: capacity per configuration, the best parameter of each, and
+"""Capacity tuning: capacity per configuration, the best parameter of each, and
 paired per-profile F1 of the selective configurations against the base at the same rho.
 
-    uv run python -m analysis.p3_tune results/p3_tune_dev [--json out.json]
+    uv run python -m analysis.capacity_tuning results/p3_tune_dev [--json out.json]
 
 Points are named <family>_<param> (fixed_k2, base_r1.5, kv_r2.0, text_r2.5, kvp_r1.5). A point may have
 several runs (rep0, rep1, ...): numbers are means over its runs, and goodput also shows each run and the

@@ -4,7 +4,7 @@ workload with the runner, stop the server. Finished runs (summary.json present) 
 skipped, so an interrupted sweep resumes where it stopped.
 
     LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL=~/models/<7b>.gguf \
-      uv run python -m scripts.sweep experiments/baseline/e1_concurrency.yaml [--only k8,k16] [--dry-run]
+      uv run python -m scripts.sweep experiments/baseline/concurrency.yaml [--only k8,k16] [--dry-run]
 
 Spec:
     name: e1_concurrency

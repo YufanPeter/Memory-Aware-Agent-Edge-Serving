@@ -11,20 +11,20 @@ EdgeServe lets the model read the full result once, then trims low-ranked senten
 directly from the cached sequence. With a **16,384-token pool**, this raised peak goodput
 from **27.80 to 33.55 correct answers/min** over a tuned KV-aware baseline.
 
-[Run locally](docs/running.md) · [Stage 1 report](docs/phase1_report.pdf) · [Evaluation](docs/evaluation.md) · [Grafana guide](tools/observability/README.md)
+[Run locally](docs/running.md) · [Evaluation](docs/evaluation.md) · [Grafana guide](tools/observability/README.md)
 
 ## Features
 
-[Architecture](docs/architecture.md) · [KV management](docs/kv_management.md) · [Selective KV](docs/selective_kv.md) · [Experiment catalog](experiments/README.md)
+[Architecture](docs/architecture.md) · [KV management](docs/kv_management.md) · [Selective KV](docs/selective_kv.md)
 
-### Stage 1 · Replay and measure agent workloads
+### Replay and measure agent workloads
 
 The [runner](edgeserve/runner.py) replays fixed questions, retrieval profiles and arrival
 times with FIFO admission and a configurable concurrency limit. Each worker pins its
-agent to a llama.cpp slot across model calls and tool waits. The [baseline experiments](docs/phase1_details.md)
+agent to a llama.cpp slot across model calls and tool waits. The [baseline experiments](docs/baseline_measurements.md)
 track when cached context is reused, evicted or rebuilt.
 
-### Stage 2 · Manage the shared KV pool
+### Manage the shared KV pool
 
 | Mechanism | How it works |
 |---|---|
@@ -82,7 +82,3 @@ use [EdgeServe replay](tools/observability/README.md#replay-finished-runs) to al
 
 For FIFO runs, the dashboard estimates occupancy from request token counts and cannot
 observe every server-side eviction. Managed runs report KV state transitions directly.
-
----
-
-[Original Stage 1 snapshot](https://github.com/YufanPeter/Memory-Aware-Agent-Edge-Serving/tree/64091ce104ccb54f5359f3ee898a1acd6821cb93) · [Setup and reproduction](docs/running.md)

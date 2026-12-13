@@ -1,6 +1,6 @@
-"""Figures for the Phase 1 report, from results/ (run analysis.aggregate first).
+"""Baseline figures, from results/ (run analysis.aggregate first).
 
-    uv run --with matplotlib python -m analysis.phase1_figures [--out docs/figures/phase1]
+    uv run --with matplotlib python -m analysis.baseline_figures [--out docs/figures/baseline]
 """
 from __future__ import annotations
 
@@ -214,67 +214,6 @@ def fig_e3_e4(rows: list[dict[str, str]], out: Path) -> None:
     plt.close(fig)
 
 
-def fig_summary(rows: list[dict[str, str]], out: Path) -> None:
-    """The two main Phase 1 results side by side, for the 2-page report."""
-    e1 = sorted(sweep(rows, "e1_concurrency"), key=lambda r: int(r["k"]))
-    split = sorted(sweep(rows, "e1_split"), key=lambda r: int(r["k"]))
-    e2 = sweep(rows, "e2_budget") + sweep(rows, "e2_budget_k")
-    if not (e1 and e2):
-        return
-    fig, (a, b) = plt.subplots(1, 2, figsize=(7.2, 2.5))
-    a.plot([int(r["k"]) for r in e1], [num(r, "steady_throughput_per_min") for r in e1], "o-",
-           color=C["active"], label="unified KV pool (default)")
-    a.plot([int(r["k"]) for r in split], [num(r, "steady_throughput_per_min") for r in split], "D--",
-           color=C["idle_tool"], label="per-slot KV regions")
-    a.set_xscale("log", base=2)
-    a.set_xticks([1, 4, 8, 16, 32], ["1", "4", "8", "16", "32"])
-    a.set_ylim(0, 70)
-    a.set_xlabel("K (concurrent agents), ample KV pool")
-    a.set_ylabel("tasks/min (steady state)")
-    a.set_title("(a) Throughput vs concurrency (E1)")
-    a.legend(frameon=False, fontsize=7, loc="lower right")
-    colors = {2: "#68d391", 4: "#2b6cb0", 8: "#dd6b20", 16: "#9b2c2c"}
-    for k in sorted({int(r["k"]) for r in e2}):
-        pts = sorted((int(r["ctx"]) // 1024, 100 * float(r["completed"]) / int(r["n_tasks"]))
-                     for r in e2 if int(r["k"]) == k)
-        b.plot([x for x, _ in pts], [y for _, y in pts], "o-", color=colors.get(k), label=f"K={k}")
-    b.set_xscale("log", base=2)
-    b.set_xticks([8, 16, 32, 64], ["8k", "16k", "32k", "64k"])
-    b.set_xlabel("KV budget -c (tokens), long-context mix")
-    b.set_ylabel("% of tasks completed")
-    b.set_title("(b) Completion vs KV budget (E2)")
-    b.legend(frameon=False, fontsize=7, loc="center right")
-    fig.tight_layout()
-    fig.savefig(out / "summary.png")
-    plt.close(fig)
-
-
-def fig_pressure(root: Path, out: Path) -> None:
-    """KV held over time under a tight budget (E2, -c 16k, K=4), against the pool limit."""
-    from analysis.kv_timeline import intervals, load_events, timeline
-    run = root / "e2_budget_k/c16k_k4/rep0"
-    if not (run / "events.jsonl").exists():
-        return
-    ivs, _ = intervals(load_events(run))
-    grid = timeline(ivs, 2.0)
-    t = [r["t"] for r in grid]
-    ys = [[r[s] / 1000 for r in grid] for s in ("active", "idle_tool", "stale")]
-    fig, a = plt.subplots(figsize=(3.5, 1.75))
-    a.stackplot(t, *ys, colors=[C["active"], C["idle_tool"], C["stale"]],
-                labels=["in a request", "idle (waiting on a tool)", "stale (task finished)"])
-    a.axhline(16.384, color="#c53030", lw=1, ls="--")
-    a.text(t[-1] * 0.99, 16.9, "KV budget (16k)", color="#c53030", fontsize=7, ha="right")
-    a.set_xlim(0, t[-1])
-    a.set_ylim(0, 19)
-    a.set_xlabel("time (s)")
-    a.set_ylabel("KV tokens held (k)")
-    a.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=6.5,
-             handlelength=1.2, columnspacing=0.8)
-    fig.tight_layout(pad=0.3)
-    fig.savefig(out / "pressure_timeline.png")
-    plt.close(fig)
-
-
 def fig_e5(root: Path, out: Path) -> None:
     for name, run in (("e5_timeline_k16", root / "e1_concurrency/k16/rep0"),
                       ("e5_timeline_d4", root / "e3_delay/d4/rep0")):
@@ -299,7 +238,7 @@ def fig_e5(root: Path, out: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", default="results")
-    ap.add_argument("--out", default="docs/figures/phase1")
+    ap.add_argument("--out", default="docs/figures/baseline")
     args = ap.parse_args()
     root, out = Path(args.results), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -310,9 +249,7 @@ def main() -> None:
         fig_e1_poisson(rows, out)
         fig_e2(rows, out)
         fig_e3_e4(rows, out)
-        fig_summary(rows, out)
     fig_e5(root, out)
-    fig_pressure(root, out)
     print(f"figures in {out}")
 
 

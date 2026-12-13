@@ -37,4 +37,4 @@ flowchart TD
 Start with `summary.json`, then find the slow task in `tasks.jsonl`. Match the task and
 slot in `events.jsonl` to identify admission delays and memory waits. The
 [Grafana dashboards](../tools/observability/README.md) reconstruct the timeline from
-these files. See [runtime measurements](phase2_notes.md) for the llama.cpp build used.
+these files. See [runtime measurements](llama_cpp_internals.md) for the llama.cpp build used.
