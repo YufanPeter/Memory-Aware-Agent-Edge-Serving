@@ -1,13 +1,13 @@
-# Cost model and microbenchmarks (Phase 1)
+# Cost model and microbenchmarks
 
 Goal: predict, before measuring, when KV memory (not compute) limits agent-serving
 throughput, then calibrate those predictions with microbenchmarks on each machine.
-The calibrated numbers are in `docs/phase1_details.md` §4; Phase 2 constants in
+The calibrated numbers are in `docs/baseline_measurements.md` §4; runtime constants in
 `edgeserve/kvm.py` come from there.
 
 - `costmodel/cost_model.py`: first-principles predictions. `--save` freezes them to `costmodel/results/`.
 - `costmodel/calibrated.py`: refits the same quantities from `results/microbench/`
-  (`uv run python -m costmodel.calibrated`), writes `costmodel/results/calibrated_a10g.json`.
+  (`uv run python -m costmodel.calibrated`), writes `results/calibration/calibrated_a10g.json`.
 - `bench/run_microbench.sh`: prefill vs length, decode vs depth, batched decode vs batch.
 - `bench/slot_offload_bench.py`: real cost of llama-server slot save/restore vs re-prefill.
 
@@ -39,31 +39,21 @@ What these predict:
 4. **The M1 Pro saturates compute at batch ~7**, so it cannot reproduce the
    memory-bound regime at all. Never draw performance conclusions from local runs.
 
-Assumptions most likely to be wrong, check first: `flops_eff` (M1 prefill time
-especially), `bw_eff`, the A10G FP16 peak, and the 1.5 GiB overhead.
+## Calibrate from local measurements
 
-Known discrepancy to explain: the model predicts ~68% idle time for the 1.5B model
-on M1, but the Phase 1 smoke test measured 36%. Either per-step time is larger than
-modelled (client overhead, longer outputs) or the measurement counts differently.
+Use the [setup guide](../docs/running.md) and the same Qwen 7B model and f16 KV
+as the baseline. Set `LLAMA_BIN` and `MODEL` before running the microbenchmarks.
+Run the slot benchmark against a server with slot saving enabled on port 8091.
 
-## What runs where
+```bash
+NPL=1,2,4,8,16,32,64 bench/run_microbench.sh a10g
+uv run python bench/slot_offload_bench.py --url http://127.0.0.1:8091 --tag a10g-shm
+uv run python -m costmodel.calibrated --tag a10g
+```
 
-| Work | M1 Pro (local) | A10G (AWS) |
-|---|---|---|
-| Agent fix, quality gate, F1 | yes; same GGUF, quality carries over statistically | spot-check once |
-| Orchestrator, policies, admission control, logging | yes; use `-c` to force pressure, 1.5B/3B model for speed | final runs |
-| Correctness checks (ledger, cached counts, restore reuse) | yes | rerun once |
-| "Predictions identical across K" | yes | **rerun**: CUDA batch kernels can change outputs |
-| Microbenchmark scripts | develop and debug here | real numbers |
-| Throughput / latency / headroom results | **no** (compute-bound at batch ~7) | yes |
-| Offload cost | SSD only (unified memory) | `/dev/shm` = host RAM; instance NVMe = SSD tier |
-
-Rule: local runs validate behaviour, AWS runs produce numbers.
-
-## Re-running the calibration on a new machine
-
-1. Build llama.cpp b11960 with CUDA; record `--version`.
-2. Run `bench/run_microbench.sh <tag>` with `NPL=1,2,4,8,16,32,64,128`.
-3. Start llama-server with `--slot-save-path /dev/shm/slots` and run
-   `bench/slot_offload_bench.py --tag <tag>-shm`.
-4. `uv run python -m costmodel.calibrated`; keep the frozen predictions above and report both.
+For another device, replace both tag prefixes and supply `--gpu-mib` and
+`--server-fixed-mib` to the calibration command. Measure the latter as the server
+footprint minus the allocated KV bytes. The model reserves an additional 512 MiB.
+Calibration selects the latest timestamp for each matching input and writes
+`results/calibration/calibrated_<tag>.json`. The [reference snapshots](results)
+remain unchanged. Baseline figures use the original A10G measurements.

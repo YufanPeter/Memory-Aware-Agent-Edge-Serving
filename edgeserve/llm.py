@@ -225,7 +225,7 @@ class MockLLM:
     - if the requests in flight still exceed the pool, *every* in-flight request fails with
       "Context size has been exceeded".
     `tax_s_per_kv_token` adds decode time per generated token for every token resident in the
-    pool (the unified-pool attention span, docs/phase2_notes.md). `slot_op_s_per_token` is
+    pool (the unified-pool attention span, docs/llama_cpp_internals.md). `slot_op_s_per_token` is
     the time a save or restore takes per token."""
 
     script: Callable[[str], str]

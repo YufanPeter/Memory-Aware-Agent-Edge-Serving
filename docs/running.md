@@ -63,15 +63,34 @@ every point and skips runs that already finished. Dashboards for live and finish
 
 ## Reproduce the main results
 
-The driver regenerates the nine bursty workloads using measured capacity. To replay the original arrival times without rewriting tracked files, use the [frozen replay commands](../experiments/README.md).
+See [baseline sweeps](../experiments/baseline), [serving comparisons](../experiments/selective_kv) and [ablations](../experiments/ablation). Use `--dry-run` with `scripts.sweep` to preview commands.
+
+### Frozen replay
+
+After setup, build the patched server and run the following commands from the
+repository root. The checked-in arrival sequences use a reference capacity of
+53.5 tasks/min. These commands leave the frozen workloads unchanged.
+
+```bash
+tools/llama_patch/apply_and_build.sh ~/llama.cpp
+uv run python -m scripts.sweep experiments/selective_kv/bursty_traffic_16k.yaml
+uv run python -m analysis.serving_evaluation results/p3_main16k --capacity 53.5 --json results/p3_main16k/main.json
+```
+
+### Calibrate on another machine
+
+Use a separate checkout with a fresh results directory. The driver skips completed
+runs and regenerates nine workload specs and JSON files from measured capacity.
+Sweep filenames describe the experiment. Internal run IDs such as `p3_main16k`
+stay stable so existing logs still work.
 
 ```bash
 tools/llama_patch/apply_and_build.sh ~/llama.cpp   # the sweep configs expect ~/llama.cpp/build/bin/llama-server
-scripts/run_p3_main16k.sh                          # about 5 h on an A10G
+scripts/run_serving_evaluation.sh                          # about 5 h on an A10G
 ```
 
-The [capacity sweep](../experiments/selective_kv/p3_cap16k.yaml) tests admission settings, including
-a text-only baseline. The [main sweep](../experiments/selective_kv/p3_main16k.yaml) compares the managed
+The [capacity sweep](../experiments/selective_kv/peak_capacity_16k.yaml) tests admission settings, including
+a text-only baseline. The [main sweep](../experiments/selective_kv/bursty_traffic_16k.yaml) compares the managed
 base, Selective KV and fixed K=3 at 50%, 80% and 110% of measured base capacity.
 The driver stops if measured capacity falls outside 40–75 tasks/min. It writes
 `results/p3_cap16k/tune.json` and `results/p3_main16k/main.json`.

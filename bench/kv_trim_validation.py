@@ -18,7 +18,7 @@ use before/after (LLAMA_KV_CACHE_DEBUG), trim time, and whether A == B (stale-KV
 B == B2 (noise). A last check forks a golden system prompt into two slots, trims one, and makes
 sure the other still reuses the whole prefix with the same output.
 
-    LLAMA_SERVER=~/llama.cpp/build/bin/llama-server uv run python bench/s1_trim_check.py [--n 20]
+    LLAMA_SERVER=~/llama.cpp/build/bin/llama-server uv run python bench/kv_trim_validation.py [--n 20]
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from x1_speed_tax import URL, Server  # noqa: E402
+from attention_overhead import URL, Server  # noqa: E402
 
 from edgeserve.kvtrim import observation_spans, plan_verified  # noqa: E402
 from edgeserve.llm import LlamaServerClient  # noqa: E402

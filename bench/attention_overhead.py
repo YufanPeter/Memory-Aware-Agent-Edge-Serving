@@ -2,7 +2,7 @@
 
 llama.cpp b11960 with --kv-unified runs attention over every cell up to the highest occupied
 one (n_kv, padded to 256), and for a head-dim-128 model the CUDA kernel does not skip masked
-cells during decode (docs/phase2_notes.md). If that costs real time, KV held by idle or finished
+cells during decode (docs/llama_cpp_internals.md). If that costs real time, KV held by idle or finished
 agents taxes every decoding agent, and *where* that KV sits in the pool decides whether freeing
 it helps.
 
@@ -21,7 +21,7 @@ Conditions:
                 (does restore place it in the low free cells?)
 
     LLAMA_SERVER=~/llama.cpp/build/bin/llama-server \
-      uv run python bench/x1_speed_tax.py [--b 4,8] [--n 0,8,16,32] [--only none,idle_above] [--kv-debug]
+      uv run python bench/attention_overhead.py [--b 4,8] [--n 0,8,16,32] [--only none,idle_above] [--kv-debug]
 
 Results: results/x1/<tag>/{result.json, server.log, server_cmd.txt}; summary in results/x1/summary.csv.
 """

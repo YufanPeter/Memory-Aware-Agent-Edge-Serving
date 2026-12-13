@@ -1,6 +1,6 @@
-"""Selective KV step 3, regime map: pool size x react_long share, base vs base + selective KV.
+"""Workload sensitivity: pool size x react_long share, base vs base + selective KV.
 
-    uv run python -m analysis.p3_regime results/p3_regime [--json out.json]
+    uv run python -m analysis.workload_sensitivity results/p3_regime [--json out.json]
 
 Reads results/p3_regime/c{8k,12k,16k}_rl{30,70,100}_{base,kv}/rep* and ceiling_rl{30,70,100}/rep*
 (numbers are means over repeats; F1 is paired on per-question means) and prints 3x3 grids (rows:

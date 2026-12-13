@@ -9,7 +9,7 @@ Reported per mode: the first request's cache_n per slot (should equal P under fo
 purges ("purging slot" in the log), and prefill tokens.
 
     LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL=models/qwen2.5-1.5b-instruct-q4_k_m.gguf \
-      uv run python bench/x3_fork_check.py
+      uv run python bench/prefix_sharing_validation.py
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).parent))
-from x1_speed_tax import URL, Server, ids  # noqa: E402
+from attention_overhead import URL, Server, ids  # noqa: E402
 
 
 async def run(mode: str, n: int, prefix: int, own: int) -> dict:

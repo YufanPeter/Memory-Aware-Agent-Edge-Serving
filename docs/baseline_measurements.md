@@ -1,6 +1,5 @@
-# Phase 1 Technical Notes: Memory-Aware Agent Edge Serving
+# Baseline performance and memory pressure
 
-See the [Stage 1 report](phase1_report.pdf) and [LaTeX source](phase1/report.tex).
 These notes cover the measurements, runtime probes, cost model and reproduction steps.
 Runs write local data to `results/`.
 
@@ -112,7 +111,7 @@ in `results/e0/`.
 Before measuring, we wrote down predictions from spec-sheet numbers (`costmodel/results/`, frozen
 10/29); M0 then measured the same quantities (Figure 1).
 
-![M0](figures/phase1/m0_microbench.png)
+![M0](figures/baseline/m0_microbench.png)
 
 *Figure 1. (a) Total decode throughput vs concurrent requests (2k-token contexts, a separate KV buffer
 per sequence): measured vs predicted from spec-sheet bandwidth/FLOPs. (b) Cost of giving one agent's
@@ -151,7 +150,7 @@ Every table gives completed tasks next to throughput.
 Closed loop, `-c 131072` (KV never binds: peak 82k tokens at K = 32, no live-agent evictions). Peak GPU
 memory is 11,929 MiB in every run and server RSS ≤ 1,147 MiB.
 
-![E1](figures/phase1/e1_concurrency.png)
+![E1](figures/baseline/e1_concurrency.png)
 
 *Figure 2. (a) Steady-state throughput and goodput vs K, with the unified KV pool (solid) and with
 per-slot KV regions (dashed, E1b). (b) Task service time (admission → completion) and per-request
@@ -197,6 +196,8 @@ at K = 16 is the fastest simple configuration we measured, so Phase 2 includes i
 
 ### 5.2 E1: open-loop arrivals
 
+![Queueing under Poisson arrivals](figures/baseline/e1_poisson.png)
+
 Poisson arrivals at K = 8, at 45%, 70% and 100% of its closed-loop capacity.
 
 | Arrivals/min | completed | tasks/min | F1 | latency p50 / p95 / p99 | queue wait p95 | mean KV held (stale share) |
@@ -216,7 +217,7 @@ at 17–20k tokens because pinned slots keep their last task's KV; at low load m
 Long-context mix, closed loop, budgets 8k–64k tokens, K doubling from 2 to 16. GPU memory is
 5,087 / 5,543 / 6,457 / 8,281 MiB for 8k / 16k / 32k / 64k.
 
-![E2](figures/phase1/e2_budget.png)
+![E2](figures/baseline/e2_budget.png)
 
 *Figure 3. (a) Share of tasks completed vs KV budget, per K. (b) Throughput of the largest tested K that
 completes ≥ 85% of tasks at each budget, with the share of its held KV that belongs to agents waiting
@@ -273,7 +274,7 @@ K = 16, tool-delay scale 0, 1, 4 (median 0, 0.8, 3.2 s), ample pool.
 With an ample pool, a third of the KV can sit idle while throughput drops only 7%: other agents fill
 the GPU while one waits. Idle KV matters when it displaces work, i.e. when the pool is full (E2).
 
-![E3/E4](figures/phase1/e3_e4.png)
+![E3/E4](figures/baseline/e3_e4.png)
 
 *Figure 4. (a) E3: throughput and idle share of KV vs tool-delay scale (K = 16). (b) E4: prefix reuse
 on/off with pinned slots vs llama.cpp's own slot assignment (K = 8).*
@@ -315,8 +316,8 @@ retention (Phase 3).
 Over time (Figure 5), KV at K = 16 stays at 30–45k tokens, almost all of it in requests that are
 running or queued at the GPU; at 4× tool delay a third of it is held by agents waiting on tools.
 
-![E5 timeline K16](figures/phase1/e5_timeline_k16.png)
-![E5 timeline delay 4x](figures/phase1/e5_timeline_d4.png)
+![E5 timeline K16](figures/baseline/e5_timeline_k16.png)
+![E5 timeline delay 4x](figures/baseline/e5_timeline_d4.png)
 
 *Figure 5. KV tokens held over time by owner state: E1 K = 16 (top) and E3 with 4× tool delay
 (bottom).*
@@ -375,8 +376,6 @@ These measurements motivated the following design hypotheses. See the
 
 ## Appendix A: Reproducing
 
-The [Stage 1 snapshot](https://github.com/YufanPeter/Memory-Aware-Agent-Edge-Serving/tree/64091ce104ccb54f5359f3ee898a1acd6821cb93)
-preserves the original file layout. The commands below use the current layout.
 On a GPU host with llama.cpp b11960 built
 with CUDA, set `LLAMA_SERVER`, `LLAMA_BIN` (its `build/bin`) and `MODEL` (the 7B Q4_K_M GGUF, first shard):
 
@@ -384,18 +383,18 @@ with CUDA, set `LLAMA_SERVER`, `LLAMA_BIN` (its `build/bin`) and `MODEL` (the 7B
 uv sync
 scripts/download_hotpotqa.sh
 uv run python -m scripts.build_corpus && uv run python -m scripts.build_splits
-uv run python bench/e0_runtime.py                              # E0a       -> results/e0/
+uv run python bench/runtime_probe.py                              # E0a       -> results/e0/
 NPL=1,2,4,8,16,32,64 bench/run_microbench.sh a10g              # M0        -> results/microbench/
 bench/unified_probe.sh                                         # unified vs separate KV buffers
 CTX=16384 PARALLEL=1 PORT=8091 scripts/start_server.sh &       # then:
 uv run python bench/slot_offload_bench.py --url http://127.0.0.1:8091 --tag a10g-shm
-for s in e1_concurrency e1_split e1_poisson e2_budget e2_budget_k e3_delay e4_prefix; do
+for s in concurrency poisson_arrivals per_slot_cache kv_budget budget_vs_concurrency tool_latency prefix_reuse; do
   uv run python -m scripts.sweep experiments/baseline/$s.yaml
 done
 hf download Qwen/Qwen2.5-7B-Instruct tokenizer.json --local-dir models/qwen2.5-tokenizer
 uv run python -m analysis.aggregate                            # results/runs.csv, points.csv
 uv run --with tokenizers python -m analysis.composition results/e1_concurrency/k8/rep0
-uv run --with matplotlib python -m analysis.phase1_figures
+uv run --with matplotlib python -m analysis.baseline_figures
 uv run python -m costmodel.calibrated
 ```
 

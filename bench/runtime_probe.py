@@ -5,7 +5,7 @@ and saves the raw responses, /slots snapshots and the server log under results/e
 each finding in the report has evidence attached.
 
     LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL=~/models/<7b>.gguf \
-      python bench/e0_runtime.py [--only pressure,overflow,prefix,ctx,np,stall,http]
+      python bench/runtime_probe.py [--only pressure,overflow,prefix,ctx,np,stall,http]
 
 Probes:
   pressure  idle pinned slots whose KV exceeds -c: error, queueing, or eviction of idle slots?

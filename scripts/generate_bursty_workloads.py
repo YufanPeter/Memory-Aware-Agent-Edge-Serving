@@ -1,7 +1,7 @@
 """Build the 16k main-experiment workloads (docs/evaluation.md) from the base's measured capacity.
 
-    uv run python -m scripts.make_p3_main_workloads --capacity 53.5
-    uv run python -m scripts.make_p3_main_workloads --from-runs results/p3_cap16k/base_r1.75
+    uv run python -m scripts.generate_bursty_workloads --capacity 53.5
+    uv run python -m scripts.generate_bursty_workloads --from-runs results/p3_cap16k/base_r1.75
 
 Test split, 500 tasks (70% react_long, 30% react_short), bursty arrivals with fixed 60 s busy / 60 s quiet
 periods, quiet rate = 20% of busy rate, mean rate = 50 / 80 / 110% of the capacity; seed r-1 for round r.
@@ -46,7 +46,7 @@ def main() -> None:
                                 "mean_on_s": 60, "mean_off_s": 60, "fixed_periods": True}}
             Path(f"experiments/specs/{name}.yaml").write_text(
                 f"# Selective KV step 3, main experiment at 16k (docs/evaluation.md), written by\n"
-                f"# scripts/make_p3_main_workloads.py: {load}% of the base's capacity ({cap} tasks/min), seed {seed}"
+                f"# scripts/generate_bursty_workloads.py: {load}% of the base's capacity ({cap} tasks/min), seed {seed}"
                 f" = round {seed + 1}.\n" + json.dumps(spec) + "\n", encoding="utf-8", newline="\n")
             wl = make_workload(spec)
             digest = save_workload(wl, f"experiments/workloads/{name}.json")

@@ -1,4 +1,4 @@
-"""Selective KV step 3, main experiment report (16k pool, bursty test workloads, docs/evaluation.md).
+"""Serving evaluation (16k pool, bursty test workloads, docs/evaluation.md).
 
 Per load level and configuration: mean +- sd over rounds of goodput and throughput (steady window), task
 latency p50/p95/p99 over all 500 tasks (queueing included), TTFT and TPOT, completions and failures, F1,
@@ -7,7 +7,7 @@ Then the rule fixed in advance (docs/evaluation.md): goodput is compared at 110%
 p95 / p99 at 80% and 110%; a gap is clear when |mean difference| > 2 x the larger sd of the two
 configurations. F1: paired per task within each round (same workload), pooled over rounds.
 
-    uv run python -m analysis.p3_main results/p3_main16k --capacity 53.5 [--json out.json]
+    uv run python -m analysis.serving_evaluation results/p3_main16k --capacity 53.5 [--json out.json]
 
 Point names: r<round>_l<load>_<config>, e.g. r1_l110_base, r2_l80_kv, r1_l50_fixedk3.
 A second table gives the topic metrics of analysis/run_metrics.py (memory, recompute, agent, edge); their

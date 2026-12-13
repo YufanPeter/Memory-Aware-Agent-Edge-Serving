@@ -7,7 +7,7 @@ The [policy](../edgeserve/policies.py) selects which controls are active.
 
 Let B be the shared pool size in tokens. Admit the next FIFO task if the projected
 peaks of running agents plus its own projection fit within ρ × B. The projections
-come from [measured profile peaks](phase1_details.md). Agents can peak at different
+come from [measured profile peaks](baseline_measurements.md). Agents can peak at different
 times, so ρ can exceed one.
 
 For B = 16,384 and ρ = 1.75, the admission limit is 28,672 projected tokens.
