@@ -343,8 +343,8 @@ keeping fewer tokens resident may also make the remaining work cheaper.
 
 ## 7. Implications for Phase 2
 
-Phase 2 builds one mechanism, justified by these measurements: an agent-level KV lifecycle manager at
-tool-call boundaries plus admission that reserves each agent's projected peak.
+These measurements motivated the following design hypotheses. See the
+[KV manager](kv_management.md) and [evaluation](evaluation.md) for what was implemented and tested.
 
 - **Admission must reserve projected peaks, not current size.** Over-commitment fails every in-flight
   request (E0a, E2), and contexts grow 2–4× during a task (§5.3).
@@ -365,19 +365,19 @@ tool-call boundaries plus admission that reserves each agent's projected peak.
   grids are powers of two, so optima and failure points between grid points are not resolved.
 - E2 uses only the long-context mix; the budget/K rule is not measured for other mixes.
 - 9 of 5,890 tasks (0.15%) across 29 runs failed with a client-side keep-alive race
-  (`RemoteProtocolError`), not a capacity effect; the client fix lands at the start of Phase 2 so all
-  Phase 1 runs use identical code.
-- The A10G is larger than an edge GPU; memory pressure is created by capping `-c`, as the course
-  allows. Tool delays are synthetic, and the offline corpus is easier than full Wikipedia. The profile
+  (`RemoteProtocolError`), not a capacity effect; the client fix came after these runs.
+- The A10G is larger than an edge GPU; memory pressure is created by capping `-c`. Tool delays are synthetic, and the offline corpus is easier than full Wikipedia. The profile
   table in §2 and the dev quality numbers come from runs before the AWS experiments.
 - KV occupancy is reconstructed from request token counts and is an upper bound on what was resident.
 - The unified-pool explanation in §5.1 is inferred from measurements, not from tracing the kernels.
-- Runs record code revision `3bc14d2+dirty` (the Phase 1 code was not yet committed); the commit that
-  contains it is listed in Appendix A.
+- Runs record code revision `3bc14d2+dirty` (the Phase 1 code was not yet committed); the exact
+  uncommitted state cannot be recovered from the revision string alone.
 
 ## Appendix A: Reproducing
 
-Code: branch `jiawei`, commit _[to be filled at submission]_. On a GPU host with llama.cpp b11960 built
+The [Stage 1 snapshot](https://github.com/YufanPeter/Memory-Aware-Agent-Edge-Serving/tree/64091ce104ccb54f5359f3ee898a1acd6821cb93)
+preserves the original file layout. The commands below use the current layout.
+On a GPU host with llama.cpp b11960 built
 with CUDA, set `LLAMA_SERVER`, `LLAMA_BIN` (its `build/bin`) and `MODEL` (the 7B Q4_K_M GGUF, first shard):
 
 ```

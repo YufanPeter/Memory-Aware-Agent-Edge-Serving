@@ -47,7 +47,7 @@ QWEN_1_5B = Model("Qwen2.5-1.5B Q4_K_M", 28, 12, 2, 128, 1.54e9, 1.1e9)
 
 A10G = Hardware(
     name="A10G 24GB (g5.xlarge)",
-    mem_bytes=23028 * 2**20,  # nvidia-smi memory.total on mem-aws
+    mem_bytes=23028 * 2**20,  # nvidia-smi memory.total on the reference A10G
     mem_bw=600e9,
     peak_flops=125e12,  # FP16 tensor, A10 spec sheet; verify for A10G
     bw_eff=0.7,

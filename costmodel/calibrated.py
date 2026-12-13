@@ -19,7 +19,7 @@ from pathlib import Path
 from costmodel.cost_model import QWEN_7B, TOOL_MEDIAN_S, kv_bytes_per_token
 
 MiB = 2**20
-GPU_MIB = 23028          # nvidia-smi memory.total on mem-aws
+GPU_MIB = 23028          # nvidia-smi memory.total on the reference A10G
 SERVER_FIXED_MIB = 6433 - 32768 * 56 // 1024   # E0a: 6,433 MiB used at -c 32768, minus that KV
 SHARED_PREFIX = 1400     # system prompt + 6 few-shot examples, tokens; E0a: stored once per slot
 PROFILES = {             # measured on 7B (profiles_check): (p50, max) context tokens
