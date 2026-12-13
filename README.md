@@ -1,112 +1,86 @@
-# Memory-Aware Agent Edge Serving
+# Memory-Aware Agent Serving
 
-CSE 291A course project. HotpotQA ReAct agents served by llama.cpp under a bounded KV budget.
+*Serving LLM Agents under Memory Constraints*
 
-- **Phase 1** (done): an instrumented, reproducible HotpotQA agent workload replayed by a FIFO,
-  fixed-concurrency runner, and measurements of what limits throughput
-  ([details](docs/phase1_details.md)).
-- **Phase 2** (experiments done, final report due 12/9): a KV manager that admits agents by KV
-  budget and never overflows the pool (the *base*), and **selective KV**: once an agent has used a
-  search result, the less relevant sentences are deleted from its KV in place (a llama-server patch),
-  with no re-prefill. On a 16k-token pool with 70% long-retrieval agents, selective KV raises peak
-  goodput by 21% over the tuned base (both at their best admission setting, 5 runs each) and cuts p95 / p99 task latency by 22% / 26% at 80% load, with
-  unchanged F1 and no pool overflow. A grouped KV pool (idea B) is not implemented. Plan, results
-  and history: [docs/phase2_ideas.md](docs/phase2_ideas.md) (§4.7 for the main results); llama.cpp
-  internals and measurements: [docs/phase2_notes.md](docs/phase2_notes.md).
+**EdgeServe** runs multi-turn ReAct agents on a single GPU with a shared KV cache.
+On HotpotQA, a search can return ten paragraphs. The agent needs that evidence to decide
+what to do next, but keeping every sentence cached for the rest of the task leaves less
+room for other agents.
 
-## Setup
+EdgeServe lets the model read the full result once, then trims low-ranked sentences
+directly from the cached sequence. With a **16,384-token pool**, this raised peak goodput
+from **27.80 to 33.55 correct answers/min** over a tuned KV-aware baseline.
+
+[Run locally](docs/running.md) · [Stage 1 report](docs/phase1_report.pdf) · [Experiment notes](docs/phase2_ideas.md) · [Grafana guide](tools/observability/README.md)
+
+## Features
+
+### Stage 1 · Replay and measure agent workloads
+
+The [runner](edgeserve/runner.py) replays fixed questions, retrieval profiles and arrival
+times with FIFO admission and a configurable concurrency limit. Each worker pins its
+agent to a llama.cpp slot across model calls and tool waits. The [baseline experiments](docs/phase1_details.md)
+track when cached context is reused, evicted or rebuilt.
+
+### Stage 2 · Manage the shared KV pool
+
+| Mechanism | How it works |
+|---|---|
+| [Admission control](edgeserve/kvm.py) | Admit agents while their projected peaks fit within ρ × pool size. Before each model call, check resident demand against the physical budget and reclaim space or wait. |
+| [Prefix sharing](tools/llama_patch/fork_slot.diff) | Fork a cached system prompt into worker slots so shared tokens count once. |
+| [Sentence selection](edgeserve/selection.py) | After the model uses a search result, rank sentences against the question with BM25. The main experiment targets 30% retention. |
+| [In-place trimming](edgeserve/kvtrim.py) | Map text spans to token ranges and check alignment. The [server patch](tools/llama_patch/trim_slot.diff) removes those ranges and shifts later positions without recomputing the retained KV. |
+
+## Results
+
+HotpotQA · 70% long and 30% short retrieval · Qwen2.5-7B-Instruct Q4_K_M ·
+llama.cpp b11960 · one NVIDIA A10G · 16,384 shared KV tokens.
+
+| Experiment | Metric | Managed baseline | Selective KV |
+|---|---|---:|---:|
+| Peak capacity | Goodput (exact matches/min) ↑ | 27.80 ± 0.52 | **33.55 ± 0.66** |
+| Peak capacity | Answer F1 ↑ | 0.627 | 0.638 |
+| 80% load | Task latency p50 ↓ | 11.5 s | **10.0 s** |
+| 80% load | Task latency p95 ↓ | 30.0 s | **23.2 s** |
+| 80% load | Task latency p99 ↓ | 38.6 s | **28.5 s** |
+| 80% load | Goodput (exact matches/min) ↑ | 20.1 | 20.3 |
+| 80% load | Answer F1 ↑ | 0.610 | 0.621 |
+
+**Peak capacity.** All 200 dev tasks arrive together. Both policies use ρ = 1.75.
+Goodput is the number of exact matches divided by elapsed minutes, reported as mean ±
+sample standard deviation over five runs. The **20.7% gain** compares trimming with
+keeping the full context. Text deletion followed by re-prefill reached 33.22 ± 0.55
+in two runs, so these measurements do not establish a speed advantage over that approach.
+
+**Bursty traffic.** At 42.8 arrivals/min, both policies completed about 42 tasks/min.
+The main benefit was shorter tail latency. Each policy replayed the same three arrival
+sequences over 500 test questions, with ρ = 1.75 for the baseline and 1.5 for Selective KV.
+See [§§4.7–4.8](docs/phase2_ideas.md) for other loads, repeat counts and fairness checks.
+
+## Observability
+
+The [exporter](tools/observability/exporter.py) reads runner logs without polling the
+inference server. Start Prometheus and Grafana from the repository root, then run the
+workload in another terminal.
 
 ```bash
-uv sync
-scripts/download_hotpotqa.sh                 # data/hotpotqa/ (26 MB)
-uv run python -m scripts.build_corpus        # data/corpus/: 66,581 unique paragraphs + BM25 index
-uv run python -m scripts.build_splits        # data/splits/dev.jsonl (200), test.jsonl (500)
-uv run pytest                                # no model needed
+docker compose -f tools/observability/docker-compose.yml up -d
+uv run python tools/observability/exporter.py live
 ```
 
-Models: Qwen2.5-7B-Instruct Q4_K_M for experiments, Qwen2.5-1.5B-Instruct Q4_K_M for quick local
-checks. Reported numbers come from an AWS g5.xlarge (A10G) with llama.cpp b11960; an 8 GB GPU such
-as an RTX 4060 is enough for smoke runs (keep `-c` at 32k or below).
+Open [Grafana](http://localhost:3000) and select **EdgeServe live**. For completed runs,
+use [EdgeServe replay](tools/observability/README.md#replay-finished-runs) to align runs by elapsed time.
 
-```bash
-hf download Qwen/Qwen2.5-7B-Instruct-GGUF --include "qwen2.5-7b-instruct-q4_k_m*.gguf" --local-dir models
-hf download Qwen/Qwen2.5-1.5B-Instruct-GGUF qwen2.5-1.5b-instruct-q4_k_m.gguf --local-dir models
-```
+| Question | Where to look |
+|---|---|
+| Why is latency rising while GPU memory looks flat? | The KV pool is preallocated. Compare pool occupancy with the slot timeline to see how much context belongs to agents waiting on tools. |
+| Are tasks stuck before admission or between steps? | Compare `admit_wait` and `kv_wait` in `events.jsonl`. Follow `kv_state` and `slot_op` for the affected slot in managed runs. |
+| Did faster serving hurt answer quality? | Compare throughput, goodput, TTFT and TPOT in `summary.json`, then inspect per-task EM, F1, status and tool traces in `tasks.jsonl`. |
+| Were two runs comparable? | Check the workload hash, server build, model and policy in `meta.json`. |
 
-The 7B GGUF is split in two files; pass the first one (`-00001-of-00002.gguf`) as `MODEL`.
+For FIFO runs, the dashboard estimates occupancy from request token counts and cannot
+observe every server-side eviction. Managed runs report KV state transitions directly.
 
-## Run
+---
 
-```bash
-# 1. freeze a workload (questions x profiles x arrival times)
-uv run python -m scripts.make_workload configs/workloads/smoke.yaml
-
-# 2. start the server: CTX = total KV budget (tokens, shared by all slots), PARALLEL >= K
-PARALLEL=4 CTX=32768 scripts/start_server.sh
-
-# 3. replay with FIFO admission and K concurrent agents (worker k uses slot k)
-uv run python -m edgeserve.runner --workload workloads/smoke.json --k 4 --out results/smoke_k4
-```
-
-Runner options: `--delay-scale` (multiply tool latency), `--no-cache` (cache_prompt=false),
-`--no-pin` (server picks slots), `--server-pid` (sample its RSS), `--mock` (no server).
-
-Phase 2 policies (`edgeserve/policies.py`) run through the same runner, e.g.
-`--policy base_fork --pool-tokens 16384 --overcommit 1.75` (the pool size must match the server's
-`-c`; `--overcommit` is rho, how far admission may book projected peaks beyond the pool). Selective
-KV: `--selective kv --sel-scorer bm25 --sel-keep 0.3 --sel-keep-last 0` (keep the 30% of each used
-observation's sentences most relevant to the question; `--selective text` is the text-deletion +
-re-prefill baseline). `base_fork` and `--selective kv` need the patched server:
-`tools/llama_patch/apply_and_build.sh ~/llama.cpp` adds the slot `fork` and `trim` actions to
-llama-server b11960. Sweeps: `scripts/sweep.py configs/sweeps/<name>.yaml` restarts the server for
-every point and skips runs that already finished. Dashboards for live and finished runs:
-[tools/observability/README.md](tools/observability/README.md).
-
-## Reproduce the Phase 2 main results
-
-```bash
-tools/llama_patch/apply_and_build.sh ~/llama.cpp   # the sweep configs expect ~/llama.cpp/build/bin/llama-server
-scripts/run_p3_main16k.sh                          # about 5 h on an A10G
-```
-
-It measures the base's and selective KV's capacity on a 16k pool (dev 200, all tasks at t=0, 2 runs
-each), builds bursty test workloads at 50 / 80 / 110% of the base's capacity, runs base, selective KV
-and fixed K=3 on them (3 rounds), and writes the reports to `results/p3_cap16k/tune.json` and
-`results/p3_main16k/main.json`.
-
-## Scenario
-
-| profile | what | context | output |
-|---|---|---|---|
-| `react_short` | ReAct; search returns 3 sentences | short | short |
-| `react_long` | ReAct; search returns the whole paragraph + 9 BM25-related ones | long | short |
-| `react_explain` | ReAct; a fixed 300-token explanation after finish | short | long |
-| `oneshot_long` | the question's 10 paragraphs, answered in one call | long | short |
-| `closedbook` | no retrieval; quality baseline only, not used in serving workloads | short | short |
-
-Parameters, including tool-latency distributions, are in `configs/profiles.yaml`. Workload specs
-(mix, arrival process, seed) are in `configs/workloads/`. Frozen workloads are in `workloads/`.
-
-The prompt is **append-only**: one ChatML assistant turn that grows by Thought / Action /
-Observation, sent raw to `/completion`. Each step's prompt starts with the previous prompt plus
-its output, so prefix reuse depends only on the server's KV cache.
-
-## Outputs (`results/<run>/`)
-
-- `events.jsonl`: task arrive/admit/done; per request start/end with `prompt_n`, `cache_n`,
-  `predicted_n`, `prompt_ms`, `predicted_ms`, TTFT, slot, stop type; tool start/end with delay;
-  periodic samples (GPU memory, server RSS, `/metrics`).
-- `tasks.jsonl`: per task status (`ok`, `forced`, `parse_fail`, `ctx_overflow`, `llm_error`,
-  `timeout`), prediction, gold, EM/F1, supporting-fact recall, latency, queue wait, and the full
-  trace. The trace includes the **segment ledger**: the context split into `shared_prefix`,
-  `question`, `thought_action`, `obs_sf` (supporting facts), `obs_other`, `obs_meta` and `control`.
-- `meta.json`: server build and model, workload hash, git rev, host, policy. `summary.json`: headline
-  numbers (throughput, goodput, latency p50/p95/p99, TTFT and TPOT p50/p95/p99, EM/F1, cache hits,
-  and the KV manager's counters under a Phase 2 policy). Managed runs also log `kv_state`,
-  `slot_op`, `admit_wait` and `kv_wait` events.
-
-## Notes
-
-- On macOS, `uv` venv `.pth` files get the macOS `hidden` flag and Python skips them, so the
-  editable install is invisible. That is why scripts run as `python -m scripts.<name>` from the
-  repo root.
+Developed for UC San Diego CSE 291A. [Original Stage 1 snapshot](https://github.com/YufanPeter/Memory-Aware-Agent-Edge-Serving/tree/64091ce104ccb54f5359f3ee898a1acd6821cb93) · [Setup and reproduction](docs/running.md)
